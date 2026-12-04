@@ -6,10 +6,10 @@ card. Discord nicknames like `Name [login]` work best.
 Unofficial. Not made or endorsed by 42.
 
 <p align="center">
-  <img src="demo/demo.svg" width="760" alt="Hovering a 42 login in a chat opens that student's profile card">
+  <img src="demo/screenshot.png" width="640" alt="The profile card open next to a Discord user popout, with personal details blurred">
 </p>
 
-<p align="center"><sub>Animated illustration with made-up students.</sub></p>
+<p align="center"><sub>The card on Discord. Personal details are blurred.</sub></p>
 
 ## How it works
 
