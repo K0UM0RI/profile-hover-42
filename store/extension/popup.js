@@ -1,7 +1,9 @@
 const status = document.getElementById('status');
 const button = document.getElementById('action');
+let currentLogin = null;
 
 function show(login, error) {
+  currentLogin = login || null;
   status.textContent =
     error ||
     (login
@@ -40,7 +42,7 @@ async function start() {
   const wanted = neededOrigins();
   if (!(await chrome.permissions.contains({ origins: wanted }))) return askForAccess();
   const result = await send('status');
-  show(result?.login || null);
+  show(result?.login || null, result?.success === false ? result.error : null);
 }
 
 button.addEventListener('click', async () => {
@@ -52,10 +54,11 @@ button.addEventListener('click', async () => {
   }
   button.disabled = true;
   const result = await send(action);
-  show(
-    action === 'login' && result?.success ? result.login : null,
-    result?.success ? null : result?.error
-  );
+  if (action === 'login') {
+    show(result?.success ? result.login : null, result?.success ? null : result?.error);
+  } else {
+    show(result?.success ? null : currentLogin, result?.success ? null : result?.error);
+  }
 });
 
 start();
