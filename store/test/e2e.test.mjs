@@ -272,6 +272,7 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.match(expandedPart, /minishell/);
   assert.match(expandedPart, /Top skills/);
   assert.match(html, /class="toggle-expand"/);
+  assert.match(html, /class="copy-login-button"/);
 
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/788078738905628682/1070659312705343548' };
   assert.equal(ctx.isAllowedServer(), true);
