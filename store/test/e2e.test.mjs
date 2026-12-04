@@ -1,20 +1,31 @@
 // Runs the built extension service worker against the real server code, with a
 // fake 42 API, Chrome stubbed and no network.
-import test, { beforeEach } from 'node:test';
+import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import worker, { resetState } from '../server/worker.js';
+import worker, { buildProfile, resetState } from '../server/worker.js';
+
+if (!globalThis.crypto) {
+  globalThis.crypto = webcrypto;
+}
 
 const store = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = mkdtempSync(join(tmpdir(), 'ph42-'));
 execFileSync('node', [
   join(store, 'build.mjs'), '--api', 'https://server.test', '--client-id', 'u-test', '--out', dist, '--no-zip',
 ]);
+
+after(() => {
+  for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 const REDIRECT = 'https://abc.chromiumapp.org/';
 const env = {
@@ -176,7 +187,7 @@ test('the package holds no secret and no debug logging', () => {
     for (const file of files) {
       assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /s-s4t2|CLIENT_SECRET|client_secret/, file);
     }
-    assert.match(readFileSync(join(dir, 'content.js'), 'utf8'), /if \(false\)/);
+    assert.match(readFileSync(join(dir, 'content.js'), 'utf8'), /^const DEBUG = false;/m);
   }
 });
 
@@ -185,4 +196,63 @@ test('only the shared Chrome package carries the fixed key', () => {
   assert.ok(manifest(`${dist}-share`).key);
   assert.equal(manifest(dist).key, undefined);
   assert.equal(manifest(`${dist}-firefox`).key, undefined);
+});
+
+test('buildProfile prefers 42cursus over piscine and selects primary campus', () => {
+  const profile = buildProfile({
+    id: 42,
+    login: 'jdoe',
+    displayname: 'Jane Doe',
+    campus: [
+      { id: 1, name: 'Paris' },
+      { id: 16, name: 'Khouribga' },
+    ],
+    campus_users: [
+      { campus_id: 1, is_primary: false },
+      { campus_id: 16, is_primary: true },
+    ],
+    cursus_users: [
+      { cursus_id: 9, level: 4.5, cursus: { name: '42 Piscine', slug: 'c-piscine' }, skills: [] },
+      { cursus_id: 21, level: 9.25, grade: 'Member', cursus: { name: '42cursus', slug: '42cursus' }, skills: [] },
+    ],
+    projects_users: [],
+  });
+  assert.equal(profile.cursus_name, '42cursus');
+  assert.equal(profile.level, 9.25);
+  assert.equal(profile.campus, 'Khouribga');
+});
+
+test('background worker handles invalid coalition IDs and null messages safely', async () => {
+  const { send } = startExtension();
+  await send({ action: 'login' });
+  const bad = await send({ action: 'fetchCoalition', userId: 'not-a-number' });
+  assert.equal(bad.success, false);
+  assert.equal(calls.filter((p) => p.includes('/coalitions')).length, 0);
+});
+
+test('content.js login extraction ignores uppercase tags and UI headings, and blocks unsafe URLs', () => {
+  const noop = () => {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Node: { ELEMENT_NODE: 1 },
+    Element: class {},
+    MutationObserver: class { observe() {} },
+    document: { readyState: 'loading', addEventListener: noop, querySelector: () => null, querySelectorAll: () => [] },
+    window: { innerWidth: 1280, innerHeight: 720 },
+    chrome: { runtime: { sendMessage: noop } },
+  });
+  vm.runInContext(readFileSync(join(store, '..', 'content.js'), 'utf8'), ctx);
+
+  assert.equal(ctx.extract42Login('Sam [srivers]'), 'srivers');
+  assert.equal(ctx.extract42Login('Sam [DBZ]'), null);
+  assert.equal(ctx.extract42Login('Settings'), null);
+  assert.equal(ctx.extract42Login('John Doe'), null);
+  assert.equal(ctx.extract42Login('@jdoe'), 'jdoe');
+  assert.equal(ctx.extract42Login('se7tlilServer Tag'), 'se7tlil');
+  assert.equal(ctx.safeHref('javascript:alert(1)'), '#');
+  assert.equal(ctx.safeHref('https://profile.intra.42.fr/users/jdoe'), 'https://profile.intra.42.fr/users/jdoe');
 });

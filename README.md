@@ -27,8 +27,9 @@ You need a 42 API app and a free Cloudflare account. Follow
 node store/build.mjs --api https://YOUR_SERVER --client-id YOUR_APP_UID
 ```
 
-`store/server/wrangler.toml` and the `SHARE_KEY` in `store/build.mjs` belong to
-the original deployment. Replace the app UID and redirect addresses with yours.
+`store/server/wrangler.toml`, `SHARE_KEY`, and `FIREFOX_ID` in `store/build.mjs`
+belong to the original deployment. Replace the app UID, redirect addresses, and
+Firefox add-on ID (or pass `--firefox-id`) with yours.
 
 ## Tests
 

@@ -10,7 +10,7 @@
   --secondary: #a1a1a6;
   --muted: #85858b;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  position: absolute;
+  position: fixed;
   z-index: 9999;
   box-sizing: border-box;
   width: 320px;
@@ -29,7 +29,8 @@
 }
 
 .tooltip-42 *,
-.tooltip-42 *::before { box-sizing: border-box; }
+.tooltip-42 *::before,
+.tooltip-42 *::after { box-sizing: border-box; }
 .tooltip-42 a { color: inherit; text-decoration: none; }
 .tooltip-42 a:focus-visible,
 .tooltip-42 button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }

@@ -8,7 +8,9 @@ const API = 'https://api.intra.42.fr';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 500;
+const USAGE_MAX_ENTRIES = 2000;
 const REQUESTS_PER_MINUTE = 60;
+const LOGIN_REQUESTS_PER_MINUTE = 20;
 const LOGIN_PATTERN = /^[a-z][a-z0-9_-]{1,19}$/;
 
 // Per-instance memory. It is lost when the Worker restarts, which is fine.
@@ -16,6 +18,7 @@ const cache = new Map();
 const pending = new Map();
 const usage = new Map();
 let appToken = null;
+let appTokenPending = null;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -65,10 +68,10 @@ async function signSession(login, env) {
 }
 
 async function requireSession(request, env) {
-  const [payload, signature, extra] = (request.headers.get('Authorization') || '')
-    .replace(/^Bearer /, '')
-    .split('.');
+  const auth = request.headers.get('Authorization') || '';
   const expired = new HttpError(401, 'Log in with 42 again');
+  if (!auth.startsWith('Bearer ')) throw expired;
+  const [payload, signature, extra] = auth.slice(7).split('.');
   if (!payload || !signature || extra !== undefined) throw expired;
 
   const key = await hmacKey(env.SESSION_KEY);
@@ -85,12 +88,18 @@ async function requireSession(request, env) {
 }
 
 // Best effort: counts per Worker instance, enough to stop a runaway client
-function rateLimit(login) {
+function rateLimit(key, limit = REQUESTS_PER_MINUTE) {
   const minute = Math.floor(Date.now() / 60000);
-  const entry = usage.get(login);
+  if (usage.size >= USAGE_MAX_ENTRIES) {
+    for (const [k, v] of usage) {
+      if (v.minute !== minute) usage.delete(k);
+    }
+    if (usage.size >= USAGE_MAX_ENTRIES) usage.delete(usage.keys().next().value);
+  }
+  const entry = usage.get(key);
   if (!entry || entry.minute !== minute) {
-    usage.set(login, { minute, count: 1 });
-  } else if (++entry.count > REQUESTS_PER_MINUTE) {
+    usage.set(key, { minute, count: 1 });
+  } else if (++entry.count > limit) {
     throw new HttpError(429, 'Too many lookups, wait a minute');
   }
 }
@@ -118,10 +127,19 @@ async function requestToken(env, params) {
 
 async function getAppToken(env) {
   if (appToken && appToken.expiresAt > Date.now() + 30000) return appToken.value;
-  const data = await requestToken(env, { grant_type: 'client_credentials' });
-  if (!data) throw new HttpError(502, 'The server could not sign in to 42');
-  appToken = { value: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 };
-  return appToken.value;
+  if (!appTokenPending) {
+    appTokenPending = requestToken(env, { grant_type: 'client_credentials' })
+      .then((data) => {
+        if (!data) throw new HttpError(502, 'The server could not sign in to 42');
+        const ttlSeconds = Number(data.expires_in) || 3600;
+        appToken = { value: data.access_token, expiresAt: Date.now() + ttlSeconds * 1000 };
+        return appToken.value;
+      })
+      .finally(() => {
+        appTokenPending = null;
+      });
+  }
+  return appTokenPending;
 }
 
 async function apiGet(env, path, retries = 1) {
@@ -130,8 +148,14 @@ async function apiGet(env, path, retries = 1) {
   });
   if (response.ok) return response.json();
   if (retries > 0 && (response.status === 401 || response.status === 429)) {
-    if (response.status === 401) appToken = null;
-    else await new Promise((resolve) => setTimeout(resolve, 1100));
+    if (response.status === 401) {
+      appToken = null;
+    } else {
+      const retryAfter = Number(response.headers.get('Retry-After'));
+      const delayMs =
+        Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : 1100;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
     return apiGet(env, path, retries - 1);
   }
   if (response.status === 404) throw new HttpError(404, 'No 42 profile with this login');
@@ -142,12 +166,17 @@ async function apiGet(env, path, retries = 1) {
 // Serves from memory, and merges identical requests that arrive together
 async function cached(key, load) {
   const hit = cache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  if (hit && hit.expiresAt > Date.now()) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit.value;
+  }
   if (!pending.has(key)) {
     pending.set(
       key,
       load()
         .then((value) => {
+          cache.delete(key);
           if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
           cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
           return value;
@@ -158,12 +187,31 @@ async function cached(key, load) {
   return pending.get(key);
 }
 
+function pickCursus(cursusUsers = []) {
+  return (
+    cursusUsers.find((c) => c.cursus_id === 21 || c.cursus?.slug === '42cursus') ||
+    cursusUsers.find(
+      (c) => /42/i.test(c.cursus?.name || '') && !/piscine/i.test(c.cursus?.name || '')
+    ) ||
+    cursusUsers.find((c) => /42/i.test(c.cursus?.name || '')) ||
+    cursusUsers[cursusUsers.length - 1] ||
+    {}
+  );
+}
+
+function pickCampus(user) {
+  const campuses = user.campus || [];
+  const primary = (user.campus_users || []).find((cu) => cu.is_primary);
+  if (primary) {
+    const match = campuses.find((c) => c.id === primary.campus_id);
+    if (match?.name) return match.name;
+  }
+  return campuses[campuses.length - 1]?.name || 'Unknown';
+}
+
 // Only the fields the card shows leave the server
 export function buildProfile(user) {
-  const cursus =
-    (user.cursus_users || []).find((c) => c.cursus?.name?.includes('42')) ||
-    user.cursus_users?.[0] ||
-    {};
+  const cursus = pickCursus(user.cursus_users);
   const versions = user.image?.versions || {};
   const projects = (user.projects_users || []).filter(
     (p) => !cursus.cursus_id || (p.cursus_ids || []).includes(cursus.cursus_id)
@@ -197,7 +245,7 @@ export function buildProfile(user) {
       .map(toProject),
     recent_projects: finished.slice(0, 4).map(toProject),
     validated_count: finished.filter((p) => p['validated?'] === true).length,
-    campus: user.campus?.[0]?.name || 'Unknown',
+    campus: pickCampus(user),
     wallet: user.wallet || 0,
     correction_point: user.correction_point || 0,
     location: user.location || null,
@@ -248,6 +296,7 @@ async function route(request, env) {
 
   if (pathname === '/auth/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST');
+    rateLimit(`login:${request.headers.get('CF-Connecting-IP') || 'unknown'}`, LOGIN_REQUESTS_PER_MINUTE);
     return logIn(request, env);
   }
 
@@ -256,7 +305,7 @@ async function route(request, env) {
   if (request.method !== 'GET' || (!profile && !coalition)) throw new HttpError(404, 'Not found');
 
   const session = await requireSession(request, env);
-  rateLimit(session.login);
+  rateLimit(`user:${session.login}`);
 
   if (profile) {
     const login = profile[1];
@@ -267,7 +316,7 @@ async function route(request, env) {
   return json(
     await cached(`coalition:${coalition[1]}`, async () => {
       const all = await apiGet(env, `/users/${coalition[1]}/coalitions`);
-      const last = all[all.length - 1];
+      const last = Array.isArray(all) ? all[all.length - 1] : null;
       return { coalition: last ? { name: last.name, color: last.color } : null };
     })
   );
@@ -291,4 +340,5 @@ export function resetState() {
   pending.clear();
   usage.clear();
   appToken = null;
+  appTokenPending = null;
 }
