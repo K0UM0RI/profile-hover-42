@@ -222,12 +222,17 @@ test('buildProfile prefers 42cursus over piscine and selects primary campus', ()
   assert.equal(profile.campus, 'Khouribga');
 });
 
-test('background worker handles invalid coalition IDs and null messages safely', async () => {
+test('background worker handles invalid coalition IDs and supports forceRefresh', async () => {
   const { send } = startExtension();
   await send({ action: 'login' });
   const bad = await send({ action: 'fetchCoalition', userId: 'not-a-number' });
   assert.equal(bad.success, false);
   assert.equal(calls.filter((p) => p.includes('/coalitions')).length, 0);
+
+  await send({ action: 'fetchUserProfile', username: 'jdoe' });
+  resetState();
+  await send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true });
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
 });
 
 test('content.js login extraction ignores uppercase tags and UI headings, and blocks unsafe URLs', () => {
@@ -273,6 +278,7 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.match(expandedPart, /Top skills/);
   assert.match(html, /class="toggle-expand"/);
   assert.match(html, /class="copy-login-button"/);
+  assert.match(html, /class="refresh-button"/);
 
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/788078738905628682/1070659312705343548' };
   assert.equal(ctx.isAllowedServer(), true);
