@@ -1,0 +1,120 @@
+/* 42 profile card. Scoped to .tooltip-42 so Discord styles stay untouched.
+   The photo is the one rich element. Everything else stays neutral, and the
+   coalition color appears only in its dot and the level bar. */
+.tooltip-42 {
+  --accent: #ededed;
+  --surface: #19191b;
+  --raised: #232325;
+  --line: rgba(237, 237, 237, 0.08);
+  --text: #ededed;
+  --secondary: #a1a1a6;
+  --muted: #85858b;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  position: absolute;
+  z-index: 9999;
+  box-sizing: border-box;
+  width: 320px;
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3e transparent;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font: 400 13px/20px "gg sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  text-align: left;
+}
+
+.tooltip-42 *,
+.tooltip-42 *::before { box-sizing: border-box; }
+.tooltip-42 a { color: inherit; text-decoration: none; }
+.tooltip-42 a:focus-visible,
+.tooltip-42 button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.tooltip-42 ul,
+.tooltip-42 dl,
+.tooltip-42 dd,
+.tooltip-42 h4 { margin: 0; padding: 0; list-style: none; }
+
+/* Photo and identity */
+.tooltip-42 .img-placeholder,
+.tooltip-42 .user-avatar { display: block; width: 100%; height: 224px; }
+.tooltip-42 .user-avatar { object-fit: cover; object-position: 50% 25%; }
+.tooltip-42 .img-placeholder { display: grid; place-items: center; background: var(--raised); color: var(--muted); }
+.tooltip-42 .img-fallback-initials { font: 400 40px/1 var(--mono); }
+
+.tooltip-42 .user-info { display: flex; flex-direction: column; padding: 12px 16px 0; }
+.tooltip-42 .identity { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.tooltip-42 .user-info strong { min-width: 0; font-size: 18px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+.tooltip-42 .user-info a:hover { text-decoration: underline; }
+.tooltip-42 .login { color: var(--secondary); font-family: var(--mono); font-size: 12px; }
+
+.tooltip-42 .presence { display: flex; flex: none; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.tooltip-42 .presence.online { color: var(--text); font-family: var(--mono); }
+.tooltip-42 .presence.online::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #4cc38a; }
+
+.tooltip-42 .chips { display: flex; flex-wrap: wrap; column-gap: 12px; margin-top: 8px; color: var(--secondary); }
+.tooltip-42 .coalition-tag { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.tooltip-42 .coalition-tag::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+
+.tooltip-42 .close-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(15, 15, 16, 0.7);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 24px;
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tooltip-42 .close-button:hover { background: #0f0f10; }
+
+/* Details */
+.tooltip-42 .tooltip-details { padding: 0 16px; }
+.tooltip-42 .tooltip-details > * { padding: 12px 0; border-top: 1px solid var(--line); }
+.tooltip-42 .tooltip-details > .level { margin-top: 12px; }
+.tooltip-42 .level-row,
+.tooltip-42 .fact,
+.tooltip-42 .project,
+.tooltip-42 .skill { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.tooltip-42 .level-progress-container { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.tooltip-42 .level-progress-bar { height: 100%; background: var(--accent); }
+
+.tooltip-42 .muted,
+.tooltip-42 dt,
+.tooltip-42 h4 { color: var(--muted); }
+.tooltip-42 h4 { margin-bottom: 4px; font-size: 12px; line-height: 16px; font-weight: 400; }
+
+.tooltip-42 .num,
+.tooltip-42 dd,
+.tooltip-42 .project-mark { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tooltip-42 .project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tooltip-42 .project-mark { flex: none; }
+.tooltip-42 .project.active .project-mark { color: var(--muted); }
+.tooltip-42 .project.failed .project-mark,
+.tooltip-42 .fact.urgent dd { color: #e5484d; }
+.tooltip-42 .skill { color: var(--secondary); }
+
+/* Actions */
+.tooltip-42 .card-actions { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); margin: 0; background: var(--surface); }
+.tooltip-42 a.profile-link { flex: 1; height: 32px; border-radius: 8px; background: var(--text); color: #141415; line-height: 32px; font-weight: 600; text-align: center; transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1); }
+.tooltip-42 a.profile-link:hover { background: #fff; }
+.tooltip-42 a.profile-link.secondary { flex: none; padding: 0 16px; background: var(--raised); color: var(--text); font-weight: 400; }
+.tooltip-42 a.profile-link.secondary:hover { background: #2d2d30; }
+
+/* Loading and error states */
+.tooltip-42.status-card .user-info { padding-bottom: 12px; }
+.tooltip-42.status-card .tooltip-details { padding-bottom: 16px; color: var(--secondary); }
+.tooltip-42.status-card:not(:has(.skeleton-line)) .img-placeholder { display: none; }
+.tooltip-42.status-card:not(:has(.skeleton-line)) .user-info { padding-top: 16px; }
+.tooltip-42 .skeleton-line { height: 8px; margin: 12px 0; padding: 0; border: 0; border-radius: 4px; background: var(--raised); }
+.tooltip-42 .tooltip-details > .skeleton-line { padding: 0; border: 0; }
+.tooltip-42 .skeleton-line:nth-child(even) { width: 64%; }

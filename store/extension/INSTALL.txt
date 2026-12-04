@@ -1,0 +1,12 @@
+Profile Hover for 42 - install in Chrome, Edge or Brave
+Unofficial. Not made or endorsed by 42.
+
+1. Unzip this file into a folder you will keep. Deleting it removes the extension.
+2. Open chrome://extensions
+3. Turn on "Developer mode" (top right).
+4. Click "Load unpacked" and choose that folder.
+5. Click the extension icon, then "Log in with 42".
+6. Refresh Discord in the browser and hover a name such as "Name [login]".
+
+Photos may need you to be signed in to intra.42.fr in the same browser.
+To update, replace the folder's files with the new ones and click reload.

@@ -1,0 +1,294 @@
+// Server for "Profile Hover for 42" (Cloudflare Worker).
+//
+// It is the only place that knows the 42 client secret. Students log in with
+// 42, receive a signed session from this server, and read profiles through it.
+// Their own 42 token is used once, to learn who they are, then dropped.
+
+const API = 'https://api.intra.42.fr';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 500;
+const REQUESTS_PER_MINUTE = 60;
+const LOGIN_PATTERN = /^[a-z][a-z0-9_-]{1,19}$/;
+
+// Per-instance memory. It is lost when the Worker restarts, which is fine.
+const cache = new Map();
+const pending = new Map();
+const usage = new Map();
+let appToken = null;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  });
+
+const list = (value) => (value || '').split(',').map((v) => v.trim()).filter(Boolean);
+
+// ---- Sessions --------------------------------------------------------------
+
+const encoder = new TextEncoder();
+const toBase64Url = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+const fromBase64Url = (text) =>
+  Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+function hmacKey(secret) {
+  if (!secret || secret.length < 32) {
+    throw new HttpError(500, 'Server is not configured (SESSION_KEY)');
+  }
+  return crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+async function signSession(login, env) {
+  const payload = toBase64Url(
+    encoder.encode(JSON.stringify({ login, exp: Date.now() + SESSION_TTL_MS }))
+  );
+  const signature = await crypto.subtle.sign('HMAC', await hmacKey(env.SESSION_KEY), encoder.encode(payload));
+  return `${payload}.${toBase64Url(signature)}`;
+}
+
+async function requireSession(request, env) {
+  const [payload, signature, extra] = (request.headers.get('Authorization') || '')
+    .replace(/^Bearer /, '')
+    .split('.');
+  const expired = new HttpError(401, 'Log in with 42 again');
+  if (!payload || !signature || extra !== undefined) throw expired;
+
+  const key = await hmacKey(env.SESSION_KEY);
+  let session;
+  try {
+    const valid = await crypto.subtle.verify('HMAC', key, fromBase64Url(signature), encoder.encode(payload));
+    if (!valid) throw expired;
+    session = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+  } catch {
+    throw expired;
+  }
+  if (!(session.exp > Date.now())) throw expired;
+  return session;
+}
+
+// Best effort: counts per Worker instance, enough to stop a runaway client
+function rateLimit(login) {
+  const minute = Math.floor(Date.now() / 60000);
+  const entry = usage.get(login);
+  if (!entry || entry.minute !== minute) {
+    usage.set(login, { minute, count: 1 });
+  } else if (++entry.count > REQUESTS_PER_MINUTE) {
+    throw new HttpError(429, 'Too many lookups, wait a minute');
+  }
+}
+
+// ---- 42 API ----------------------------------------------------------------
+
+async function requestToken(env, params) {
+  const response = await fetch(`${API}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: env.CLIENT_ID,
+      client_secret: env.CLIENT_SECRET,
+      ...params,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    // The reason goes to the server log only
+    console.error('42 token request failed', response.status, data.error);
+    return null;
+  }
+  return data;
+}
+
+async function getAppToken(env) {
+  if (appToken && appToken.expiresAt > Date.now() + 30000) return appToken.value;
+  const data = await requestToken(env, { grant_type: 'client_credentials' });
+  if (!data) throw new HttpError(502, 'The server could not sign in to 42');
+  appToken = { value: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 };
+  return appToken.value;
+}
+
+async function apiGet(env, path, retries = 1) {
+  const response = await fetch(`${API}/v2${path}`, {
+    headers: { Authorization: `Bearer ${await getAppToken(env)}` },
+  });
+  if (response.ok) return response.json();
+  if (retries > 0 && (response.status === 401 || response.status === 429)) {
+    if (response.status === 401) appToken = null;
+    else await new Promise((resolve) => setTimeout(resolve, 1100));
+    return apiGet(env, path, retries - 1);
+  }
+  if (response.status === 404) throw new HttpError(404, 'No 42 profile with this login');
+  if (response.status === 429) throw new HttpError(429, '42 is busy, try again shortly');
+  throw new HttpError(502, `42 answered with ${response.status}`);
+}
+
+// Serves from memory, and merges identical requests that arrive together
+async function cached(key, load) {
+  const hit = cache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  if (!pending.has(key)) {
+    pending.set(
+      key,
+      load()
+        .then((value) => {
+          if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
+          cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+          return value;
+        })
+        .finally(() => pending.delete(key))
+    );
+  }
+  return pending.get(key);
+}
+
+// Only the fields the card shows leave the server
+export function buildProfile(user) {
+  const cursus =
+    (user.cursus_users || []).find((c) => c.cursus?.name?.includes('42')) ||
+    user.cursus_users?.[0] ||
+    {};
+  const versions = user.image?.versions || {};
+  const projects = (user.projects_users || []).filter(
+    (p) => !cursus.cursus_id || (p.cursus_ids || []).includes(cursus.cursus_id)
+  );
+  const toProject = (p) => ({
+    name: p.project?.name || 'Project',
+    mark: p.final_mark,
+    validated: p['validated?'] === true,
+  });
+  const finished = projects
+    .filter((p) => p.status === 'finished')
+    .sort((a, b) => String(b.marked_at || '').localeCompare(String(a.marked_at || '')));
+
+  return {
+    id: user.id,
+    login: user.login,
+    display_name: user.displayname || user.login,
+    email: user.email,
+    possible_image_urls: [versions.large, versions.medium, user.image?.link, versions.small].filter(Boolean),
+    level: cursus.level || 0,
+    cursus_name: cursus.cursus?.name || '42 Cursus',
+    grade: cursus.grade || null,
+    blackholed_at: cursus.blackholed_at || null,
+    skills: [...(cursus.skills || [])]
+      .sort((a, b) => b.level - a.level)
+      .slice(0, 3)
+      .map((skill) => ({ name: skill.name, level: skill.level })),
+    current_projects: projects
+      .filter((p) => p.status !== 'finished' && p.status !== 'parent')
+      .slice(0, 4)
+      .map(toProject),
+    recent_projects: finished.slice(0, 4).map(toProject),
+    validated_count: finished.filter((p) => p['validated?'] === true).length,
+    campus: user.campus?.[0]?.name || 'Unknown',
+    wallet: user.wallet || 0,
+    correction_point: user.correction_point || 0,
+    location: user.location || null,
+    pool_month: user.pool_month || null,
+    pool_year: user.pool_year || null,
+    alumni: Boolean(user['alumni?']),
+    staff: Boolean(user['staff?']),
+    intra_url: `https://profile.intra.42.fr/users/${encodeURIComponent(user.login)}`,
+  };
+}
+
+// ---- Routes ----------------------------------------------------------------
+
+async function logIn(request, env) {
+  const body = await request.json().catch(() => null);
+  const { code, redirectUri } = body || {};
+  if (typeof code !== 'string' || !code || typeof redirectUri !== 'string') {
+    throw new HttpError(400, 'Missing login code');
+  }
+  if (!list(env.ALLOWED_REDIRECTS).includes(redirectUri)) {
+    throw new HttpError(403, 'This copy of the extension is not allowed to log in');
+  }
+
+  const token = await requestToken(env, {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri,
+  });
+  if (!token) throw new HttpError(401, '42 refused the login, try again');
+
+  const response = await fetch(`${API}/v2/me`, {
+    headers: { Authorization: `Bearer ${token.access_token}` },
+  });
+  if (!response.ok) throw new HttpError(502, 'Could not read your 42 account');
+  const me = await response.json();
+
+  // Optional: limit access to certain campuses
+  const campuses = list(env.ALLOWED_CAMPUS_IDS);
+  if (campuses.length && !(me.campus || []).some((c) => campuses.includes(String(c.id)))) {
+    throw new HttpError(403, 'Your campus does not have access');
+  }
+
+  return json({ session: await signSession(me.login, env), login: me.login });
+}
+
+async function route(request, env) {
+  const { pathname } = new URL(request.url);
+
+  if (pathname === '/auth/login') {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST');
+    return logIn(request, env);
+  }
+
+  const profile = pathname.match(/^\/profiles\/([^/]+)$/);
+  const coalition = pathname.match(/^\/coalitions\/(\d{1,10})$/);
+  if (request.method !== 'GET' || (!profile && !coalition)) throw new HttpError(404, 'Not found');
+
+  const session = await requireSession(request, env);
+  rateLimit(session.login);
+
+  if (profile) {
+    const login = profile[1];
+    if (!LOGIN_PATTERN.test(login)) throw new HttpError(400, 'Invalid login');
+    return json(await cached(`user:${login}`, async () => buildProfile(await apiGet(env, `/users/${login}`))));
+  }
+
+  return json(
+    await cached(`coalition:${coalition[1]}`, async () => {
+      const all = await apiGet(env, `/users/${coalition[1]}/coalitions`);
+      const last = all[all.length - 1];
+      return { coalition: last ? { name: last.name, color: last.color } : null };
+    })
+  );
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await route(request, env);
+    } catch (error) {
+      if (error instanceof HttpError) return json({ error: error.message }, error.status);
+      console.error(error);
+      return json({ error: 'Server error' }, 500);
+    }
+  },
+};
+
+// Used by the tests
+export function resetState() {
+  cache.clear();
+  pending.clear();
+  usage.clear();
+  appToken = null;
+}

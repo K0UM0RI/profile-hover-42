@@ -1,0 +1,188 @@
+// Runs the built extension service worker against the real server code, with a
+// fake 42 API, Chrome stubbed and no network.
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import worker, { resetState } from '../server/worker.js';
+
+const store = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = mkdtempSync(join(tmpdir(), 'ph42-'));
+execFileSync('node', [
+  join(store, 'build.mjs'), '--api', 'https://server.test', '--client-id', 'u-test', '--out', dist, '--no-zip',
+]);
+
+const REDIRECT = 'https://abc.chromiumapp.org/';
+const env = {
+  CLIENT_ID: 'u-test',
+  CLIENT_SECRET: 'fake-secret-for-tests',
+  SESSION_KEY: 'k'.repeat(64),
+  ALLOWED_REDIRECTS: REDIRECT,
+};
+let calls;
+
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
+async function fake42(input, init = {}) {
+  const url = new URL(input);
+  calls.push(url.pathname);
+  if (url.pathname === '/oauth/token') {
+    const body = new URLSearchParams(init.body);
+    if (body.get('code') === 'bad') return reply({ error: 'invalid_grant' }, 401);
+    return reply({ access_token: body.get('grant_type'), expires_in: 7200 });
+  }
+  if (url.pathname === '/v2/me') return reply({ login: 'tester', campus: [{ id: 16 }] });
+  if (url.pathname === '/v2/users/jdoe') {
+    return reply({ id: 7, login: 'jdoe', phone: 'private', cursus_users: [], projects_users: [] });
+  }
+  if (url.pathname === '/v2/users/7/coalitions') return reply([{ name: 'Freax', color: '#b061ff' }]);
+  return reply({}, 404);
+}
+globalThis.fetch = fake42;
+
+const call = (path, init, overrides) =>
+  worker.fetch(new Request(`https://server.test${path}`, init), { ...env, ...overrides });
+const login = (body, overrides) =>
+  call('/auth/login', { method: 'POST', body: JSON.stringify(body) }, overrides);
+
+function startExtension({ tamperState = false, firefox = false } = {}) {
+  const saved = {};
+  let listener;
+  const chrome = {
+    storage: {
+      local: {
+        get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, saved[k]])),
+        set: async (values) => Object.assign(saved, values),
+        remove: async (keys) => [keys].flat().forEach((k) => delete saved[k]),
+      },
+    },
+    identity: {
+      getRedirectURL: () => REDIRECT,
+      launchWebAuthFlow: async ({ url }) => {
+        const state = tamperState ? 'other' : new URL(url).searchParams.get('state');
+        return `${REDIRECT}?code=good&state=${state}`;
+      },
+    },
+    runtime: { onMessage: { addListener: (fn) => (listener = fn) } },
+  };
+  const context = vm.createContext({
+    chrome, URL, URLSearchParams, crypto, btoa, console,
+    fetch: (url, init) => worker.fetch(new Request(url, init), env),
+  });
+  context.self = context;
+  const dir = firefox ? `${dist}-firefox` : dist;
+  const run = (file) => vm.runInContext(readFileSync(join(dir, file), 'utf8'), context);
+  if (firefox) {
+    // No importScripts: the manifest loads the files in order
+    JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).background.scripts.forEach(run);
+  } else {
+    context.importScripts = run;
+    run('background.js');
+  }
+  const send = (message) => new Promise((resolve) => listener(message, {}, resolve));
+  return { send, saved };
+}
+
+beforeEach(() => {
+  calls = [];
+  resetState();
+});
+
+test('asks to log in before showing profiles', async () => {
+  const result = await startExtension().send({ action: 'fetchUserProfile', username: 'jdoe' });
+  assert.equal(result.code, 'login_required');
+  assert.equal(calls.length, 0);
+});
+
+test('logs in, loads a profile once, then logs out', async () => {
+  const { send, saved } = startExtension();
+  assert.equal((await send({ action: 'login' })).login, 'tester');
+
+  const first = await send({ action: 'fetchUserProfile', username: 'jdoe' });
+  await send({ action: 'fetchUserProfile', username: 'jdoe' });
+  assert.equal(first.data.login, 'jdoe');
+  assert.equal(first.data.phone, undefined);
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 1);
+  assert.equal((await send({ action: 'fetchCoalition', userId: 7 })).coalition.name, 'Freax');
+
+  await send({ action: 'logout' });
+  assert.equal(saved.session, undefined);
+  assert.equal((await send({ action: 'fetchUserProfile', username: 'jdoe' })).code, 'login_required');
+});
+
+test('the Firefox build logs in and loads a profile', async () => {
+  const { send } = startExtension({ firefox: true });
+  assert.equal((await send({ action: 'login' })).login, 'tester');
+  assert.equal((await send({ action: 'fetchUserProfile', username: 'jdoe' })).data.login, 'jdoe');
+});
+
+test('rejects a login whose state does not match', async () => {
+  const result = await startExtension({ tamperState: true }).send({ action: 'login' });
+  assert.equal(result.success, false);
+  assert.equal(calls.length, 0);
+});
+
+test('reports an unknown student', async () => {
+  const { send } = startExtension();
+  await send({ action: 'login' });
+  const result = await send({ action: 'fetchUserProfile', username: 'nobody' });
+  assert.match(result.error, /No 42 profile/);
+});
+
+test('server refuses unknown extensions, bad codes and other campuses', async () => {
+  assert.equal((await login({ code: 'good', redirectUri: 'https://evil.chromiumapp.org/' })).status, 403);
+  assert.equal(calls.length, 0);
+  assert.equal((await login({ code: 'bad', redirectUri: REDIRECT })).status, 401);
+  assert.equal((await login({ code: 'good', redirectUri: REDIRECT }, { ALLOWED_CAMPUS_IDS: '1' })).status, 403);
+  assert.equal((await login({ code: 'good', redirectUri: REDIRECT }, { ALLOWED_CAMPUS_IDS: '1,16' })).status, 200);
+});
+
+test('server rejects missing, forged and expired sessions', async () => {
+  const { session } = await (await login({ code: 'good', redirectUri: REDIRECT })).json();
+  const get = (token, overrides) =>
+    call('/profiles/jdoe', { headers: { Authorization: `Bearer ${token}` } }, overrides);
+  const forged = `${Buffer.from('{"login":"x","exp":9e15}').toString('base64url')}.${session.split('.')[1]}`;
+
+  assert.equal((await call('/profiles/jdoe')).status, 401);
+  assert.equal((await get(forged)).status, 401);
+  assert.equal((await get('%%%.%%%')).status, 401);
+  assert.equal((await get(session, { SESSION_KEY: 'z'.repeat(64) })).status, 401);
+  assert.equal((await get(session)).status, 200);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 31 * 86400000;
+  try {
+    assert.equal((await get(session)).status, 401);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('server limits how fast one student can look people up', async () => {
+  const { session } = await (await login({ code: 'good', redirectUri: REDIRECT })).json();
+  let status;
+  for (let i = 0; i < 62; i++) {
+    status = (await call('/profiles/jdoe', { headers: { Authorization: `Bearer ${session}` } })).status;
+  }
+  assert.equal(status, 429);
+});
+
+test('the package holds no secret and no debug logging', () => {
+  for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
+    const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|json|html)$/.test(f));
+    for (const file of files) {
+      assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /s-s4t2|CLIENT_SECRET|client_secret/, file);
+    }
+    assert.match(readFileSync(join(dir, 'content.js'), 'utf8'), /if \(false\)/);
+  }
+});
+
+test('only the shared Chrome package carries the fixed key', () => {
+  const manifest = (dir) => JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  assert.ok(manifest(`${dist}-share`).key);
+  assert.equal(manifest(dist).key, undefined);
+  assert.equal(manifest(`${dist}-firefox`).key, undefined);
+});

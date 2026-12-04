@@ -1,0 +1,18 @@
+name = "profile-hover-42"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[observability]
+enabled = true
+
+[vars]
+# The app's UID. It is public.
+CLIENT_ID = "u-s4t2ud-365865c6280916366315270b5db4febc54abb8707539339a5254241cc3d16df6"
+# Comma separated. One per extension ID that may log in.
+ALLOWED_REDIRECTS = "https://bodkbjohlncbaombgoacaofbfgelfnmg.chromiumapp.org/,https://be9749c8ae3134962e712f7e072ee3d0b42596d0.extensions.allizom.org/,https://odjjcjcdkclompgcnnidkmngnnlgplib.chromiumapp.org/"
+# Optional, comma separated campus IDs. Empty allows every 42 student.
+ALLOWED_CAMPUS_IDS = ""
+
+# Secrets are never written here. Set them with:
+#   npx wrangler secret put CLIENT_SECRET
+#   npx wrangler secret put SESSION_KEY
