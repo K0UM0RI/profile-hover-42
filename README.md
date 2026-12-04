@@ -31,3 +31,7 @@ node --test store/test/*.test.mjs
 ```
 
 See also the [privacy policy](store/PRIVACY.md).
+
+## License
+
+[MIT](LICENSE)
