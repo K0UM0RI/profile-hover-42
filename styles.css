@@ -184,7 +184,8 @@
 .tooltip-42 .card-actions { position: sticky; bottom: 0; display: flex; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--line); margin: 0; background: var(--surface); }
 .tooltip-42.is-expanded .card-actions { gap: 8px; padding: 10px 14px 14px; }
 .tooltip-42 a.profile-link,
-.tooltip-42 button.toggle-expand {
+.tooltip-42 button.toggle-expand,
+.tooltip-42 button.refresh-button {
   height: 28px;
   border: 0;
   border-radius: 7px;
@@ -196,10 +197,20 @@
 .tooltip-42 a.profile-link { flex: 1; background: var(--text); color: #141415; font-weight: 600; }
 .tooltip-42 a.profile-link:hover { background: #fff; }
 .tooltip-42 a.profile-link.secondary,
-.tooltip-42 button.toggle-expand { flex: none; padding: 0 12px; background: var(--raised); color: var(--text); font-weight: 400; }
+.tooltip-42 button.toggle-expand,
+.tooltip-42 button.refresh-button { flex: none; padding: 0 12px; background: var(--raised); color: var(--text); font-weight: 400; }
 .tooltip-42 a.profile-link.secondary:hover,
-.tooltip-42 button.toggle-expand:hover { background: #2d2d30; }
-.tooltip-42:not(.is-expanded) a.profile-link.email-link { display: none; }
+.tooltip-42 button.toggle-expand:hover,
+.tooltip-42 button.refresh-button:hover { background: #2d2d30; }
+.tooltip-42 button.refresh-button { width: 28px; padding: 0; font-size: 14px; }
+.tooltip-42 button.refresh-button:disabled { opacity: 0.6; cursor: default; }
+.tooltip-42 button.refresh-button.is-loading { animation: ph42-spin 700ms linear infinite; }
+.tooltip-42:not(.is-expanded) a.profile-link.email-link,
+.tooltip-42:not(.is-expanded) button.refresh-button { display: none; }
+
+@keyframes ph42-spin {
+  to { transform: rotate(360deg); }
+}
 
 /* Loading and error states */
 .tooltip-42.status-card .tooltip-details { padding-bottom: 12px; color: var(--secondary); }

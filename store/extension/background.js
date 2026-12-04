@@ -158,18 +158,20 @@ const handlers = {
     await logOut();
     return { success: true };
   },
-  async fetchUserProfile({ username }) {
+  async fetchUserProfile({ username, forceRefresh = false }) {
     // Checked first, so cached profiles are not shown after logging out
     if (!(await getSession())) throw new LoginRequired();
     const login = String(username || '').trim().toLowerCase();
     if (!login) throw new Error('Invalid login');
+    if (forceRefresh) profiles.delete(login);
     const data = await once(profiles, login, () => serverGet(`/profiles/${encodeURIComponent(login)}`));
     return { success: true, data };
   },
-  async fetchCoalition({ userId }) {
+  async fetchCoalition({ userId, forceRefresh = false }) {
     if (!(await getSession())) throw new LoginRequired();
     const id = Number(userId);
     if (!Number.isInteger(id) || id <= 0) return { success: false, coalition: null };
+    if (forceRefresh) coalitions.delete(id);
     const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}`));
     return { success: Boolean(coalition), coalition };
   },

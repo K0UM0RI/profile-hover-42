@@ -530,6 +530,7 @@ function buildCardMarkup(user) {
     <div class="card-actions">
       <a href="${intraUrl}" target="_blank" rel="noopener" class="profile-link">Open on intra</a>
       ${user.email ? `<a href="mailto:${escapeHtml(user.email)}" class="profile-link secondary email-link" title="${escapeHtml(user.email)}">Email</a>` : ''}
+      <button type="button" class="refresh-button" aria-label="Refresh profile" title="Refresh profile">↻</button>
       ${expandedContent ? '<button type="button" class="toggle-expand" aria-expanded="false">More</button>' : ''}
     </div>
   `;
@@ -563,7 +564,7 @@ function showCoalition(card, user) {
 }
 
 // Function to show card with user data
-function showCard(userData, targetElement, { fromHover = false } = {}) {
+function showCard(userData, targetElement, { fromHover = false, expanded = false } = {}) {
   debugLog("Showing card for: " + userData.login);
   
   // Remove any existing card
@@ -577,7 +578,7 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
   
   // Create the card element
   const card = document.createElement('div');
-  card.className = 'tooltip-42 card-style';
+  card.className = expanded ? 'tooltip-42 card-style is-expanded' : 'tooltip-42 card-style';
   if (fromHover) {
     card.dataset.hover = 'true';
     card.addEventListener('mouseenter', cancelHide);
@@ -724,13 +725,49 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
   // Toggle compact vs expanded card view and keep card within viewport
   const toggleExpand = card.querySelector('.toggle-expand');
   if (toggleExpand) {
+    if (expanded) {
+      toggleExpand.setAttribute('aria-expanded', 'true');
+      toggleExpand.textContent = 'Less';
+    }
     toggleExpand.addEventListener('click', (e) => {
       e.stopPropagation();
-      const expanded = card.classList.toggle('is-expanded');
-      toggleExpand.setAttribute('aria-expanded', String(expanded));
-      toggleExpand.textContent = expanded ? 'Less' : 'More';
+      const isExpanded = card.classList.toggle('is-expanded');
+      toggleExpand.setAttribute('aria-expanded', String(isExpanded));
+      toggleExpand.textContent = isExpanded ? 'Less' : 'More';
       const rect = targetElement.isConnected ? targetElement.getBoundingClientRect() : targetRect;
       positionCard(card, rect, discordPopout);
+    });
+  }
+
+  // Refresh profile data on demand from expanded view, bypassing client caches
+  const refreshButton = card.querySelector('.refresh-button');
+  if (refreshButton) {
+    refreshButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (refreshButton.disabled) return;
+      refreshButton.disabled = true;
+      refreshButton.classList.add('is-loading');
+
+      const login = userData.login;
+      hoverProfiles.delete(login);
+      failedLookups.delete(login);
+
+      chrome.runtime.sendMessage(
+        { action: 'fetchUserProfile', username: login, forceRefresh: true },
+        (response) => {
+          if (!card.isConnected) return;
+          if (chrome.runtime.lastError || !response?.success || !response.data) {
+            refreshButton.disabled = false;
+            refreshButton.classList.remove('is-loading');
+            return;
+          }
+          setCachedHoverProfile(login, response.data);
+          showCard(response.data, targetElement, {
+            fromHover,
+            expanded: card.classList.contains('is-expanded'),
+          });
+        }
+      );
     });
   }
   
