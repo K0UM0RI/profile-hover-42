@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile Hover for 42: demo</title>
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; background: #1c1d20; color: #d8d9dc; font: 15px/1.5 system-ui, sans-serif; }
+  header { padding: 14px 24px; border-bottom: 1px solid #2c2e33; font-weight: 600; }
+  header small { margin-left: 8px; color: #8b8e96; font-weight: 400; }
+  main { padding: 20px 24px; max-width: 520px; }
+  article { display: flex; gap: 12px; margin-bottom: 22px; }
+  .dot { flex: none; width: 36px; height: 36px; border-radius: 50%; background: #3a3d44; }
+  .username { font-weight: 600; color: #fff; cursor: pointer; }
+  .username:hover { text-decoration: underline; }
+  p { margin: 2px 0 0; }
+</style>
+<header># general <small>Demo chat with made-up students. Hover a name.</small></header>
+<main>
+  <article><span class="dot"></span><div><span class="username">Sam [srivers]</span><p>Anyone up for a push_swap evaluation?</p></div></article>
+  <article><span class="dot"></span><div><span class="username">Nora [nblake]</span><p>I can do it after lunch.</p></div></article>
+  <article><span class="dot"></span><div><span class="username">Alex [akim]</span><p>minishell finally passed.</p></div></article>
+</main>
+<script>
+  // Stands in for the extension's background script: no network, invented data.
+  const portrait = (bg, shirt) => 'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 224"><rect width="320" height="224" fill="${bg}"/>
+     <circle cx="160" cy="92" r="48" fill="#e8d5c4"/><path d="M70 224c8-58 45-78 90-78s82 20 90 78z" fill="${shirt}"/></svg>`);
+  const student = (login, name, extra) => ({
+    id: 1, login, display_name: name, email: `${login}@student.example`,
+    campus: 'Demo Campus', location: 'e1r4p7', pool_month: 'september', pool_year: '2024',
+    level: 7.42, grade: 'Cadet', cursus_name: '42cursus', correction_point: 5, wallet: 210,
+    validated_count: 18, blackholed_at: new Date(Date.now() + 96 * 86400000).toISOString(),
+    skills: [{ name: 'Unix', level: 6.81 }, { name: 'Rigor', level: 5.37 }, { name: 'Algorithms & AI', level: 4.9 }],
+    current_projects: [{ name: 'Philosophers' }],
+    recent_projects: [{ name: 'minishell', mark: 101, validated: true }, { name: 'push_swap', mark: 84, validated: true }],
+    intra_url: '#', coalition: { name: 'Compilers', color: '#3fb8af' },
+    image_data_url: portrait('#2f4f5a', '#3fb8af'), ...extra,
+  });
+  const students = {
+    srivers: student('srivers', 'Sam Rivers'),
+    nblake: student('nblake', 'Nora Blake', {
+      level: 11.08, location: null, coalition: { name: 'Kernels', color: '#d9a441' },
+      image_data_url: portrait('#4d4030', '#d9a441'),
+    }),
+    akim: student('akim', 'Alex Kim', {
+      level: 4.63, coalition: { name: 'Pointers', color: '#a583c9' },
+      image_data_url: portrait('#43364f', '#a583c9'),
+    }),
+  };
+  window.chrome = window.chrome || {};
+  window.chrome.runtime = {
+    lastError: null,
+    sendMessage: (message, done) => setTimeout(() => done(
+      message.action === 'fetchUserProfile' && students[message.username]
+        ? { success: true, data: students[message.username] }
+        : { success: false, error: 'No 42 profile found' }), 600),
+  };
+</script>
+<script src="../content.js"></script>
+</html>

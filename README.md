@@ -5,6 +5,23 @@ card. Discord nicknames like `Name [login]` work best.
 
 Unofficial. Not made or endorsed by 42.
 
+## Demo
+
+Try the hover card without installing anything or creating an account. Clone the
+repository and open `demo/index.html` in a browser, then hover a name. It uses
+the real `content.js` and `styles.css` with made-up students and sends nothing
+over the network.
+
+```bash
+git clone https://github.com/radouane-tamouss/profile-hover-42.git
+```
+
+```bash
+open profile-hover-42/demo/index.html
+```
+
+`open` is for macOS; on Linux use `xdg-open`.
+
 ## How it works
 
 - `content.js`, `styles.css`: find the login under the cursor and draw the card.
