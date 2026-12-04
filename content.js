@@ -1,8 +1,16 @@
 const DEBUG = true; // Disabled automatically in store builds
+const ALLOWED_GUILD_IDS = new Set(['788078738905628682']);
 let cardVisible = false;
 let initialized = false;
 let activeRequestId = 0;
 let lastClickRequest = { login: null, at: 0 };
+
+function isAllowedServer() {
+  const host = window.location?.hostname || '';
+  if (!host || !/(^|\.)discord\.com$/i.test(host)) return true;
+  const match = (window.location.pathname || '').match(/^\/channels\/(\d+)(?:\/|$)/);
+  return Boolean(match && ALLOWED_GUILD_IDS.has(match[1]));
+}
 
 // Helper function to log in development
 function debugLog(message) {
@@ -139,6 +147,7 @@ function findActiveDiscordPopout() {
 }
 
 function requestProfileForClick(username, anchorEl) {
+  if (!isAllowedServer()) return;
   const now = Date.now();
   if (lastClickRequest.login === username && now - lastClickRequest.at < 500) {
     debugLog(`Skipping duplicate click/observer request for ${username}`);
@@ -170,6 +179,10 @@ function requestProfileForClick(username, anchorEl) {
 
 // Automatically process username when Discord profile card appears
 const profileCardObserver = new MutationObserver((mutations) => {
+  if (!isAllowedServer()) {
+    if (cardVisible) removeCard();
+    return;
+  }
   for (const mutation of mutations) {
     // Check for added nodes (Discord profile card appearing)
     if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
@@ -314,6 +327,10 @@ if (document.readyState === 'loading') {
 
 // Single click handler for opening cards on username click or dismissing outside clicks
 document.addEventListener('click', (event) => {
+  if (!isAllowedServer()) {
+    if (cardVisible) removeCard();
+    return;
+  }
   if (!(event.target instanceof Element)) return;
   debugLog('Click detected');
   cancelPendingHover();
@@ -895,6 +912,7 @@ function showStatusCard(login, element, errorMessage, { fromHover = true } = {})
 }
 
 function requestHoverCard(login, element) {
+  if (!isAllowedServer()) return;
   // Never replace a card that was opened by a click
   if (document.querySelector('.tooltip-42:not([data-hover])')) return;
   cancelHide();
@@ -950,6 +968,14 @@ function requestHoverCard(login, element) {
 }
 
 document.addEventListener('mouseover', (event) => {
+  if (!isAllowedServer()) {
+    if (hoveredName) {
+      hoveredName = null;
+      cancelPendingHover();
+    }
+    if (cardVisible) removeCard();
+    return;
+  }
   if (!(event.target instanceof Element)) return;
   if (event.target.closest('.tooltip-42')) return;
 

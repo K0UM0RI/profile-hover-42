@@ -272,4 +272,13 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.match(expandedPart, /minishell/);
   assert.match(expandedPart, /Top skills/);
   assert.match(html, /class="toggle-expand"/);
+
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/788078738905628682/1070659312705343548' };
+  assert.equal(ctx.isAllowedServer(), true);
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/111111111111111111/222222222222222222' };
+  assert.equal(ctx.isAllowedServer(), false);
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/@me/123456' };
+  assert.equal(ctx.isAllowedServer(), false);
+  ctx.window.location = { hostname: '', pathname: '/demo/index.html' };
+  assert.equal(ctx.isAllowedServer(), true);
 });
