@@ -255,4 +255,21 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.equal(ctx.extract42Login('se7tlilServer Tag'), 'se7tlil');
   assert.equal(ctx.safeHref('javascript:alert(1)'), '#');
   assert.equal(ctx.safeHref('https://profile.intra.42.fr/users/jdoe'), 'https://profile.intra.42.fr/users/jdoe');
+
+  const html = ctx.buildCardMarkup({
+    login: 'jdoe',
+    display_name: 'Jane Doe',
+    level: 5.25,
+    cursus_name: '42cursus',
+    intra_url: 'https://profile.intra.42.fr/users/jdoe',
+    current_projects: [{ name: 'Philosophers' }],
+    recent_projects: [{ name: 'minishell', mark: 100, validated: true }],
+    skills: [{ name: 'Unix', level: 4.5 }],
+  });
+  const [compactPart, expandedPart] = html.split('<div class="expanded-details">');
+  assert.match(compactPart, /Philosophers/);
+  assert.doesNotMatch(compactPart, /minishell|Top skills/);
+  assert.match(expandedPart, /minishell/);
+  assert.match(expandedPart, /Top skills/);
+  assert.match(html, /class="toggle-expand"/);
 });

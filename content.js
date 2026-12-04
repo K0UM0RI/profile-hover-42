@@ -395,11 +395,7 @@ function safeHref(url) {
   return '#';
 }
 
-function buildProjectRows(user) {
-  const rows = [
-    ...(user.current_projects || []).map((p) => ({ ...p, state: 'active', mark: 'in progress' })),
-    ...(user.recent_projects || []).map((p) => ({ ...p, state: p.validated ? 'passed' : 'failed' })),
-  ];
+function renderProjectList(rows) {
   return rows
     .map(
       (project) => `<li class="project ${project.state}">
@@ -408,6 +404,18 @@ function buildProjectRows(user) {
       </li>`
     )
     .join('');
+}
+
+function buildActiveProjectRows(user) {
+  return renderProjectList(
+    (user.current_projects || []).map((p) => ({ ...p, state: 'active', mark: 'in progress' }))
+  );
+}
+
+function buildCompletedProjectRows(user) {
+  return renderProjectList(
+    (user.recent_projects || []).map((p) => ({ ...p, state: p.validated ? 'passed' : 'failed' }))
+  );
 }
 
 // Everything that comes from the API is escaped before it reaches innerHTML
@@ -422,6 +430,14 @@ function buildCardMarkup(user) {
   const meta = [user.staff ? 'Staff' : null, user.alumni ? 'Alumni' : null, user.grade, user.campus]
     .filter(Boolean)
     .map((item) => `<span>${escapeHtml(item)}</span>`)
+    .join('');
+
+  const compactSummary = [
+    `<span>${escapeHtml(user.correction_point ?? 0)} pts</span>`,
+    `<span>${escapeHtml(user.wallet ?? 0)} ₳</span>`,
+    daysLeft > 0 ? `<span class="${daysLeft < 30 ? 'urgent' : ''}">${daysLeft}d BH</span>` : '',
+  ]
+    .filter(Boolean)
     .join('');
 
   const facts = [
@@ -445,7 +461,16 @@ function buildCardMarkup(user) {
     )
     .join('');
 
-  const projects = buildProjectRows(user);
+  const activeProjects = buildActiveProjectRows(user);
+  const completedProjects = buildCompletedProjectRows(user);
+  const expandedContent = [
+    facts ? `<dl>${facts}</dl>` : '',
+    buildSection('Recent projects', completedProjects && `<ul>${completedProjects}</ul>`),
+    buildSection('Top skills', skills && `<ul>${skills}</ul>`),
+  ]
+    .filter(Boolean)
+    .join('');
+
   const intraUrl = safeHref(user.intra_url);
 
   return `
@@ -454,9 +479,11 @@ function buildCardMarkup(user) {
       <div class="user-info">
         <div class="identity">
           <strong><a href="${intraUrl}" target="_blank" rel="noopener">${escapeHtml(user.display_name || user.login)}</a></strong>
+        </div>
+        <div class="sub-identity">
+          <span class="login">${escapeHtml(user.login)}</span>
           <span class="presence ${user.location ? 'online' : ''}">${escapeHtml(user.location || 'Away')}</span>
         </div>
-        <span class="login">${escapeHtml(user.login)}</span>
         <span class="chips">${meta}</span>
       </div>
       <button type="button" class="close-button" aria-label="Close">×</button>
@@ -471,13 +498,14 @@ function buildCardMarkup(user) {
           <div class="level-progress-bar" data-percentage="${percentage}" style="width: 0%;"></div>
         </div>
       </div>
-      <dl>${facts}</dl>
-      ${buildSection('Projects', projects && `<ul>${projects}</ul>`)}
-      ${buildSection('Top skills', skills && `<ul>${skills}</ul>`)}
+      <div class="compact-summary">${compactSummary}</div>
+      ${buildSection('In progress', activeProjects && `<ul>${activeProjects}</ul>`)}
+      ${expandedContent ? `<div class="expanded-details">${expandedContent}</div>` : ''}
     </div>
     <div class="card-actions">
       <a href="${intraUrl}" target="_blank" rel="noopener" class="profile-link">Open on intra</a>
-      ${user.email ? `<a href="mailto:${escapeHtml(user.email)}" class="profile-link secondary" title="${escapeHtml(user.email)}">Email</a>` : ''}
+      ${user.email ? `<a href="mailto:${escapeHtml(user.email)}" class="profile-link secondary email-link" title="${escapeHtml(user.email)}">Email</a>` : ''}
+      ${expandedContent ? '<button type="button" class="toggle-expand" aria-expanded="false">More</button>' : ''}
     </div>
   `;
 }
@@ -640,6 +668,19 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
     closeButton.addEventListener('click', (e) => {
       e.stopPropagation();
       removeCard();
+    });
+  }
+
+  // Toggle compact vs expanded card view and keep card within viewport
+  const toggleExpand = card.querySelector('.toggle-expand');
+  if (toggleExpand) {
+    toggleExpand.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const expanded = card.classList.toggle('is-expanded');
+      toggleExpand.setAttribute('aria-expanded', String(expanded));
+      toggleExpand.textContent = expanded ? 'Less' : 'More';
+      const rect = targetElement.isConnected ? targetElement.getBoundingClientRect() : targetRect;
+      positionCard(card, rect, discordPopout);
     });
   }
   
