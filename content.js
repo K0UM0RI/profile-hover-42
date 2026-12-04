@@ -498,7 +498,15 @@ function buildCardMarkup(user) {
           <strong><a href="${intraUrl}" target="_blank" rel="noopener">${escapeHtml(user.display_name || user.login)}</a></strong>
         </div>
         <div class="sub-identity">
-          <span class="login">${escapeHtml(user.login)}</span>
+          <span class="login-group">
+            <span class="login">${escapeHtml(user.login)}</span>
+            <button type="button" class="copy-login-button" aria-label="Copy login" title="Copy login">
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
+                <path d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"></path>
+              </svg>
+            </button>
+          </span>
           <span class="presence ${user.location ? 'online' : ''}">${escapeHtml(user.location || 'Away')}</span>
         </div>
         <span class="chips">${meta}</span>
@@ -685,6 +693,31 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
     closeButton.addEventListener('click', (e) => {
       e.stopPropagation();
       removeCard();
+    });
+  }
+
+  // Copy 42 login to clipboard with brief confirmation
+  const copyButton = card.querySelector('.copy-login-button');
+  if (copyButton) {
+    const iconHtml = copyButton.innerHTML;
+    let resetTimer = null;
+    copyButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(userData.login);
+        copyButton.classList.add('copied');
+        copyButton.textContent = '✓';
+        copyButton.title = 'Copied';
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          if (!copyButton.isConnected) return;
+          copyButton.classList.remove('copied');
+          copyButton.innerHTML = iconHtml;
+          copyButton.title = 'Copy login';
+        }, 1200);
+      } catch {
+        debugLog('Could not copy login to clipboard');
+      }
     });
   }
 

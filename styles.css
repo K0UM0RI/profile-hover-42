@@ -85,8 +85,26 @@
 .tooltip-42.is-expanded .user-info strong { font-size: 17px; line-height: 22px; white-space: normal; overflow-wrap: anywhere; }
 .tooltip-42 .user-info a:hover { text-decoration: underline; }
 .tooltip-42 .sub-identity { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.tooltip-42 .login-group { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .tooltip-42 .login { color: var(--secondary); font-family: var(--mono); font-size: 11px; }
 .tooltip-42.is-expanded .login { font-size: 12px; }
+.tooltip-42 .copy-login-button {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.tooltip-42 .copy-login-button:hover { background: var(--raised); color: var(--text); }
+.tooltip-42 .copy-login-button.copied { color: #4cc38a; }
 
 .tooltip-42 .presence { display: flex; flex: none; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; }
 .tooltip-42 .presence.online { color: var(--text); font-family: var(--mono); }
