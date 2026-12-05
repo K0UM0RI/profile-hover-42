@@ -164,7 +164,10 @@ const handlers = {
     const login = String(username || '').trim().toLowerCase();
     if (!login) throw new Error('Invalid login');
     if (forceRefresh) profiles.delete(login);
-    const data = await once(profiles, login, () => serverGet(`/profiles/${encodeURIComponent(login)}`));
+    const query = forceRefresh ? '?refresh=1' : '';
+    const data = await once(profiles, login, () =>
+      serverGet(`/profiles/${encodeURIComponent(login)}${query}`)
+    );
     return { success: true, data };
   },
   async fetchCoalition({ userId, forceRefresh = false }) {
@@ -172,7 +175,8 @@ const handlers = {
     const id = Number(userId);
     if (!Number.isInteger(id) || id <= 0) return { success: false, coalition: null };
     if (forceRefresh) coalitions.delete(id);
-    const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}`));
+    const query = forceRefresh ? '?refresh=1' : '';
+    const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}${query}`));
     return { success: Boolean(coalition), coalition };
   },
   async fetchAvatar({ urls }) {

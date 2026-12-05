@@ -10,6 +10,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 500;
 const USAGE_MAX_ENTRIES = 2000;
 const REQUESTS_PER_MINUTE = 60;
+const REFRESH_REQUESTS_PER_MINUTE = 10;
 const LOGIN_REQUESTS_PER_MINUTE = 120;
 const LOGIN_FAILURES_PER_MINUTE = 20;
 const LOGIN_PATTERN = /^[a-z][a-z0-9_-]{1,19}$/;
@@ -180,27 +181,28 @@ async function apiGet(env, path, retries = 1) {
 }
 
 // Serves from memory, and merges identical requests that arrive together
-async function cached(key, load) {
-  const hit = cache.get(key);
-  if (hit && hit.expiresAt > Date.now()) {
-    cache.delete(key);
-    cache.set(key, hit);
-    return hit.value;
+async function cached(key, load, { bypassCache = false } = {}) {
+  if (!bypassCache) {
+    const hit = cache.get(key);
+    if (hit && hit.expiresAt > Date.now()) {
+      cache.delete(key);
+      cache.set(key, hit);
+      return hit.value;
+    }
+    if (pending.has(key)) return pending.get(key);
   }
-  if (!pending.has(key)) {
-    pending.set(
-      key,
-      load()
-        .then((value) => {
-          cache.delete(key);
-          if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
-          cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
-          return value;
-        })
-        .finally(() => pending.delete(key))
-    );
-  }
-  return pending.get(key);
+  const request = load()
+    .then((value) => {
+      cache.delete(key);
+      if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
+      cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+      return value;
+    })
+    .finally(() => {
+      if (pending.get(key) === request) pending.delete(key);
+    });
+  pending.set(key, request);
+  return request;
 }
 
 function pickCursus(cursusUsers = []) {
@@ -308,7 +310,7 @@ async function logIn(request, env) {
 }
 
 async function route(request, env) {
-  const { pathname } = new URL(request.url);
+  const { pathname, searchParams } = new URL(request.url);
 
   if (pathname === '/auth/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST');
@@ -331,19 +333,31 @@ async function route(request, env) {
 
   const session = await requireSession(request, env);
   rateLimit(`user:${session.login}`);
+  const refresh = searchParams.get('refresh') === '1';
+  if (refresh) {
+    rateLimit(`refresh:${session.login}`, REFRESH_REQUESTS_PER_MINUTE, 'Too many refreshes, wait a minute');
+  }
 
   if (profile) {
     const login = profile[1];
     if (!LOGIN_PATTERN.test(login)) throw new HttpError(400, 'Invalid login');
-    return json(await cached(`user:${login}`, async () => buildProfile(await apiGet(env, `/users/${login}`))));
+    return json(
+      await cached(`user:${login}`, async () => buildProfile(await apiGet(env, `/users/${login}`)), {
+        bypassCache: refresh,
+      })
+    );
   }
 
   return json(
-    await cached(`coalition:${coalition[1]}`, async () => {
-      const all = await apiGet(env, `/users/${coalition[1]}/coalitions`);
-      const last = Array.isArray(all) ? all[all.length - 1] : null;
-      return { coalition: last ? { name: last.name, color: last.color } : null };
-    })
+    await cached(
+      `coalition:${coalition[1]}`,
+      async () => {
+        const all = await apiGet(env, `/users/${coalition[1]}/coalitions`);
+        const last = Array.isArray(all) ? all[all.length - 1] : null;
+        return { coalition: last ? { name: last.name, color: last.color } : null };
+      },
+      { bypassCache: refresh }
+    )
   );
 }
 
