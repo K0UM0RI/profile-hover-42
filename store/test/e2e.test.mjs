@@ -181,6 +181,31 @@ test('server limits how fast one student can look people up', async () => {
   assert.equal(status, 429);
 });
 
+test('server allows campus Wi-Fi login bursts while limiting failed attempts per IP', async () => {
+  const sharedHeaders = { 'CF-Connecting-IP': '198.51.100.10' };
+  for (let i = 0; i < 25; i++) {
+    const res = await call(
+      '/auth/login',
+      { method: 'POST', headers: sharedHeaders, body: JSON.stringify({ code: 'good', redirectUri: REDIRECT }) }
+    );
+    assert.equal(res.status, 200);
+  }
+
+  const attackerHeaders = { 'CF-Connecting-IP': '198.51.100.99' };
+  for (let i = 0; i < 20; i++) {
+    const res = await call(
+      '/auth/login',
+      { method: 'POST', headers: attackerHeaders, body: JSON.stringify({ code: 'bad', redirectUri: REDIRECT }) }
+    );
+    assert.equal(res.status, 401);
+  }
+  const blocked = await call(
+    '/auth/login',
+    { method: 'POST', headers: attackerHeaders, body: JSON.stringify({ code: 'good', redirectUri: REDIRECT }) }
+  );
+  assert.equal(blocked.status, 429);
+});
+
 test('the package holds no secret and no debug logging', () => {
   for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
     const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|json|html)$/.test(f));
