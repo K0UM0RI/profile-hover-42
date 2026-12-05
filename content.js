@@ -1,10 +1,25 @@
-// Track currently selected element
-let currentSelectedElement = null;
+const DEBUG = true; // Disabled automatically in store builds
+const ALLOWED_GUILD_IDS = new Set(['788078738905628682']);
 let cardVisible = false;
+let initialized = false;
+let activeRequestId = 0;
+let lastClickRequest = { login: null, at: 0 };
+
+function isAllowedServer() {
+  const host = window.location?.hostname || '';
+  if (!host || !/(^|\.)discord\.com$/i.test(host)) return true;
+  const match = (window.location.pathname || '').match(/^\/channels\/(\d+)(?:\/|$)/);
+  return Boolean(match && ALLOWED_GUILD_IDS.has(match[1]));
+}
+
+// The popup loads this file only to draw cards, so page listeners stay off there
+function isExtensionPage() {
+  return /-extension:$/.test(window.location?.protocol || '');
+}
 
 // Helper function to log in development
 function debugLog(message) {
-  if (true) { // Set to true during development
+  if (DEBUG) {
     console.log(`42 Profile Extension: ${message}`);
   }
 }
@@ -65,54 +80,42 @@ function findBracketLogin(text) {
 // Parse Discord username to extract 42 login
 function extract42Login(discordName) {
   debugLog(`Parsing name: ${discordName}`);
+
+  // Prefer [login] style nicknames used at 42 (case-sensitive so [DBZ] is skipped)
+  const rawBracket = findBracketLogin(discordName);
+  if (rawBracket) {
+    debugLog(`Found valid login in brackets: ${rawBracket}`);
+    return rawBracket;
+  }
+
   const cleaned = cleanDiscordName(discordName);
   debugLog(`Cleaned name: ${cleaned}`);
 
-  // Prefer [login] style nicknames used at 42
-  const bracketMatches = cleaned.match(/\[(.*?)\]/g);
-  if (bracketMatches && bracketMatches.length > 0) {
-    const bracketContents = bracketMatches.map((match) =>
-      match.substring(1, match.length - 1).trim().toLowerCase()
-    );
-    debugLog(`Found bracket contents: ${bracketContents.join(', ')}`);
-
-    const lowercaseNames = bracketContents.filter(isValid42Login);
-    if (lowercaseNames.length > 0) {
-      debugLog(`Found valid login in brackets: ${lowercaseNames[0]}`);
-      return lowercaseNames[0];
-    }
+  const cleanedBracket = findBracketLogin(cleaned);
+  if (cleanedBracket) {
+    debugLog(`Found valid login in cleaned brackets: ${cleanedBracket}`);
+    return cleanedBracket;
   }
 
-  // Whole cleaned string is a login
-  const whole = cleaned.toLowerCase();
+  // Whole cleaned string (ignoring optional leading @) is a lowercase 42 login
+  const whole = cleaned.replace(/^@/, '');
   if (isValid42Login(whole)) {
     debugLog(`Using whole name as login: ${whole}`);
     return whole;
   }
 
-  // Prefer the first token (Discord puts the display name first)
+  // Only match already-lowercase tokens so capitalized display names or UI labels
+  // (e.g. "John Doe", "Settings") are not mistaken for 42 logins.
   const words = cleaned
     .split(/[\s|/·•,:]+/)
-    .map((w) => w.replace(/^\[|\]$/g, '').toLowerCase())
+    .map((w) => w.replace(/^@/, ''))
     .filter(Boolean);
-
-  if (words.length > 0 && isValid42Login(words[0])) {
-    debugLog(`Using first token as login: ${words[0]}`);
-    return words[0];
-  }
 
   for (const word of words) {
     if (isValid42Login(word)) {
       debugLog(`Found valid login in words: ${word}`);
       return word;
     }
-  }
-
-  // Last resort: leading login glued to leftover text (se7tlilXXXX)
-  const leading = cleaned.toLowerCase().match(/^([a-z][a-z0-9_-]{2,19})/);
-  if (leading && isValid42Login(leading[1])) {
-    debugLog(`Using leading login match: ${leading[1]}`);
-    return leading[1];
   }
 
   debugLog(`No valid 42 login found in Discord name: ${discordName}`);
@@ -137,14 +140,54 @@ const DISCORD_PROFILE_CARD_SELECTORS = [
   '[class*="user-profile"]',
   '[class*="userProfile"]',
   '[class*="profilePanel"]',
-  '[class*="outer_"][class*="theme"]',
-  '[role="dialog"][class*="focusLock"]',
   '[aria-label*="User Profile"]',
-  '[aria-label*="Profile"]',
 ];
+
+function findActiveDiscordPopout() {
+  for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
+    const elements = document.querySelectorAll(selector);
+    if (elements.length > 0) return elements[elements.length - 1];
+  }
+  return null;
+}
+
+function requestProfileForClick(username, anchorEl) {
+  if (!isAllowedServer()) return;
+  const now = Date.now();
+  if (lastClickRequest.login === username && now - lastClickRequest.at < 500) {
+    debugLog(`Skipping duplicate click/observer request for ${username}`);
+    return;
+  }
+  lastClickRequest = { login: username, at: now };
+  const requestId = ++activeRequestId;
+
+  chrome.runtime.sendMessage(
+    { action: 'fetchUserProfile', username },
+    (response) => {
+      if (requestId !== activeRequestId) return;
+      if (chrome.runtime.lastError) {
+        console.log('42 Profile Hover:', chrome.runtime.lastError.message);
+        return;
+      }
+      if (response && response.success && response.data) {
+        debugLog(`Received data for ${username}`);
+        showCard(response.data, anchorEl);
+      } else if (response && response.error) {
+        console.log(`42 Profile Hover: ${response.error}`);
+        if (response.code === 'login_required' && anchorEl.isConnected) {
+          showStatusCard(username, anchorEl, response.error, { fromHover: false });
+        }
+      }
+    }
+  );
+}
 
 // Automatically process username when Discord profile card appears
 const profileCardObserver = new MutationObserver((mutations) => {
+  if (!isAllowedServer()) {
+    if (cardVisible) removeCard();
+    return;
+  }
   for (const mutation of mutations) {
     // Check for added nodes (Discord profile card appearing)
     if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
@@ -219,21 +262,7 @@ const profileCardObserver = new MutationObserver((mutations) => {
 
             if (username) {
               debugLog(`Extracted 42 login: ${username}`);
-              chrome.runtime.sendMessage(
-                { action: 'fetchUserProfile', username },
-                (response) => {
-                  if (chrome.runtime.lastError) {
-                    console.log('42 Profile Hover:', chrome.runtime.lastError.message);
-                    return;
-                  }
-                  if (response && response.success && response.data) {
-                    debugLog(`Received data for ${username}`);
-                    showCard(response.data, anchorEl);
-                  } else if (response && response.error) {
-                    console.log(`42 Profile Hover: ${response.error}`);
-                  }
-                }
-              );
+              requestProfileForClick(username, anchorEl);
             } else {
               debugLog('Could not extract a 42 login from Discord profile card');
             }
@@ -273,7 +302,7 @@ const profileCardObserver = new MutationObserver((mutations) => {
           }
           
           // If a Discord profile card was removed and our card is visible, remove ours too
-          if (isDiscordCard && cardVisible && !document.querySelector('.tooltip-42[data-hover]')) {
+          if (isDiscordCard && cardVisible && !isPointerOnCard() && !document.querySelector('.tooltip-42[data-hover]')) {
             debugLog('Discord profile card removed, removing 42 profile card');
             removeCard();
             break;
@@ -285,87 +314,37 @@ const profileCardObserver = new MutationObserver((mutations) => {
 });
 
 // Start observing the document for Discord profile cards
-function startProfileCardObserver() {
+function init() {
+  if (initialized || !document.body || isExtensionPage()) return;
+  initialized = true;
   debugLog('Starting Discord profile card observer');
   profileCardObserver.observe(document.body, {
     childList: true,
-    subtree: true
+    subtree: true,
   });
 }
 
-// Initialize when DOM is fully loaded
-document.addEventListener('DOMContentLoaded', () => {
-  debugLog('DOM fully loaded, initializing profile card observer');
-  startProfileCardObserver();
-  setupClickListener();
-});
-
-// If document is already loaded, start observing immediately
-if (document.readyState === 'complete' || document.readyState === 'interactive') {
-  debugLog('Document already loaded, starting observer immediately');
-  startProfileCardObserver();
-  setupClickListener();
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init, { once: true });
+} else {
+  init();
 }
 
-// Set up click listener to detect clicks outside Discord cards
-function setupClickListener() {
-  document.addEventListener('click', (event) => {
-    // If our card is visible, check if the click is outside of Discord cards and our card
-    if (cardVisible) {
-      const ourCard = document.querySelector('.tooltip-42');
-      // Keep the card (and let its links work) when the click is inside it
-      if (ourCard && ourCard.contains(event.target)) return;
-      
-      // Check if any Discord profile card is visible
-      let discordCardVisible = false;
-      for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
-        if (document.querySelector(selector)) {
-          discordCardVisible = true;
-          break;
-        }
-      }
-      
-      // If Discord's card is gone but ours is still visible, remove ours
-      if (!discordCardVisible && ourCard) {
-        debugLog('Click detected outside, Discord card gone, removing our card');
-        removeCard();
-      }
-      // If user clicked outside our card directly, check if it should be removed
-      else if (ourCard && !ourCard.contains(event.target)) {
-        // Also check if the click was inside a Discord card
-        let clickedInDiscordCard = false;
-        for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
-          const discordCards = document.querySelectorAll(selector);
-          for (const card of discordCards) {
-            if (card.contains(event.target)) {
-              clickedInDiscordCard = true;
-              break;
-            }
-          }
-          if (clickedInDiscordCard) break;
-        }
-        
-        // If clicked outside both Discord card and our card, remove our card
-        if (!clickedInDiscordCard) {
-          debugLog('Click detected outside both cards, removing our card');
-          removeCard();
-        }
-      }
-    }
-  });
-}
-
-// Check for Discord usernames and mentions - modified to detect more elements
+// Single click handler for opening cards on username click or dismissing outside clicks
 document.addEventListener('click', (event) => {
-  debugLog("Click detected");
+  if (isExtensionPage()) return;
+  if (!isAllowedServer()) {
+    if (cardVisible) removeCard();
+    return;
+  }
+  if (!(event.target instanceof Element)) return;
+  debugLog('Click detected');
   cancelPendingHover();
 
   if (event.target.closest('.tooltip-42')) return;
-  
+
   // Try to find a username element among ancestors
   let usernameElement = null;
-  
-  // Try each of our selectors to find a username element
   for (const selector of DISCORD_USERNAME_SELECTORS) {
     const element = event.target.closest(selector);
     if (element) {
@@ -374,62 +353,53 @@ document.addEventListener('click', (event) => {
       break;
     }
   }
-  
+
   // If no username element found using selectors, check if the clicked element itself might be relevant
   if (!usernameElement) {
     const text = event.target.textContent?.trim();
-    if (text && text.length > 0 && (text.includes('[') || /^[a-z0-9-_]+$/i.test(text))) {
+    if (text && text.length > 0 && text.length <= 80 && (findBracketLogin(text) || isValid42Login(text.replace(/^@/, '')))) {
       usernameElement = event.target;
       debugLog(`Using clicked element directly: ${text}`);
     }
   }
-  
+
   if (!usernameElement) {
-    // If we're not clicking on a username element and not clicking on our card,
-    // remove any existing card
-    if (!event.target.closest('.tooltip-42')) {
-      removeCard();
+    if (cardVisible) {
+      const clickedInDiscordCard = DISCORD_PROFILE_CARD_SELECTORS.some((selector) =>
+        Boolean(event.target.closest(selector))
+      );
+      if (!clickedInDiscordCard || !findActiveDiscordPopout()) {
+        removeCard();
+      }
     }
     return;
   }
-  
+
   // Get text content
   let discordName = usernameElement.textContent.trim();
-  
+
   // Remove Discord mention formatting if present
   discordName = discordName.replace(/^<@!?&?(\d+)>$/, '').trim();
   debugLog(`Detected Discord name: ${discordName}`);
-  
+
   // Extract 42 login from the Discord name
   const username = extract42Login(discordName);
-  
+
   if (username) {
     debugLog(`Extracted 42 login: ${username}`);
-    currentSelectedElement = usernameElement;
-    
-    // Immediately fetch and show the profile
-    chrome.runtime.sendMessage(
-      { action: 'fetchUserProfile', username },
-      (response) => {
-        if (chrome.runtime.lastError) {
-          console.log('42 Profile Hover:', chrome.runtime.lastError.message);
-          return;
-        }
-        if (response && response.success && response.data) {
-          debugLog(`Received data for ${username}`);
-          showCard(response.data, usernameElement);
-        } else if (response && response.error) {
-          console.log(`42 Profile Hover: ${response.error}`);
-        }
-      }
-    );
+    requestProfileForClick(username, usernameElement);
   } else {
     debugLog(`No valid 42 login found in: ${discordName}`);
   }
 });
 
+function isPointerOnCard() {
+  return Boolean(document.querySelector('.tooltip-42:hover'));
+}
+
 // Function to remove the card
 function removeCard() {
+  activeRequestId += 1;
   const card = document.querySelector('.tooltip-42');
   if (card) {
     card.remove();
@@ -446,11 +416,13 @@ function escapeHtml(value) {
   );
 }
 
-function buildProjectRows(user) {
-  const rows = [
-    ...(user.current_projects || []).map((p) => ({ ...p, state: 'active', mark: 'in progress' })),
-    ...(user.recent_projects || []).map((p) => ({ ...p, state: p.validated ? 'passed' : 'failed' })),
-  ];
+function safeHref(url) {
+  if (typeof url !== 'string') return '#';
+  if (url === '#' || /^https?:\/\//i.test(url)) return escapeHtml(url);
+  return '#';
+}
+
+function renderProjectList(rows) {
   return rows
     .map(
       (project) => `<li class="project ${project.state}">
@@ -459,6 +431,18 @@ function buildProjectRows(user) {
       </li>`
     )
     .join('');
+}
+
+function buildActiveProjectRows(user) {
+  return renderProjectList(
+    (user.current_projects || []).map((p) => ({ ...p, state: 'active', mark: 'in progress' }))
+  );
+}
+
+function buildCompletedProjectRows(user) {
+  return renderProjectList(
+    (user.recent_projects || []).map((p) => ({ ...p, state: p.validated ? 'passed' : 'failed' }))
+  );
 }
 
 // Everything that comes from the API is escaped before it reaches innerHTML
@@ -473,6 +457,14 @@ function buildCardMarkup(user) {
   const meta = [user.staff ? 'Staff' : null, user.alumni ? 'Alumni' : null, user.grade, user.campus]
     .filter(Boolean)
     .map((item) => `<span>${escapeHtml(item)}</span>`)
+    .join('');
+
+  const compactSummary = [
+    `<span>${escapeHtml(user.correction_point ?? 0)} pts</span>`,
+    `<span>${escapeHtml(user.wallet ?? 0)} ₳</span>`,
+    daysLeft > 0 ? `<span class="${daysLeft < 30 ? 'urgent' : ''}">${daysLeft}d BH</span>` : '',
+  ]
+    .filter(Boolean)
     .join('');
 
   const facts = [
@@ -496,8 +488,17 @@ function buildCardMarkup(user) {
     )
     .join('');
 
-  const projects = buildProjectRows(user);
-  const intraUrl = escapeHtml(user.intra_url);
+  const activeProjects = buildActiveProjectRows(user);
+  const completedProjects = buildCompletedProjectRows(user);
+  const expandedContent = [
+    facts ? `<dl>${facts}</dl>` : '',
+    buildSection('Recent projects', completedProjects && `<ul>${completedProjects}</ul>`),
+    buildSection('Top skills', skills && `<ul>${skills}</ul>`),
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const intraUrl = safeHref(user.intra_url);
 
   return `
     <div class="card-header">
@@ -505,9 +506,19 @@ function buildCardMarkup(user) {
       <div class="user-info">
         <div class="identity">
           <strong><a href="${intraUrl}" target="_blank" rel="noopener">${escapeHtml(user.display_name || user.login)}</a></strong>
+        </div>
+        <div class="sub-identity">
+          <span class="login-group">
+            <span class="login">${escapeHtml(user.login)}</span>
+            <button type="button" class="copy-login-button" aria-label="Copy login" title="Copy login">
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
+                <path d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"></path>
+              </svg>
+            </button>
+          </span>
           <span class="presence ${user.location ? 'online' : ''}">${escapeHtml(user.location || 'Away')}</span>
         </div>
-        <span class="login">${escapeHtml(user.login)}</span>
         <span class="chips">${meta}</span>
       </div>
       <button type="button" class="close-button" aria-label="Close">×</button>
@@ -522,13 +533,15 @@ function buildCardMarkup(user) {
           <div class="level-progress-bar" data-percentage="${percentage}" style="width: 0%;"></div>
         </div>
       </div>
-      <dl>${facts}</dl>
-      ${buildSection('Projects', projects && `<ul>${projects}</ul>`)}
-      ${buildSection('Top skills', skills && `<ul>${skills}</ul>`)}
+      <div class="compact-summary">${compactSummary}</div>
+      ${buildSection('In progress', activeProjects && `<ul>${activeProjects}</ul>`)}
+      ${expandedContent ? `<div class="expanded-details">${expandedContent}</div>` : ''}
     </div>
     <div class="card-actions">
       <a href="${intraUrl}" target="_blank" rel="noopener" class="profile-link">Open on intra</a>
-      ${user.email ? `<a href="mailto:${escapeHtml(user.email)}" class="profile-link secondary" title="${escapeHtml(user.email)}">Email</a>` : ''}
+      ${user.email ? `<a href="mailto:${escapeHtml(user.email)}" class="profile-link secondary email-link" title="${escapeHtml(user.email)}">Email</a>` : ''}
+      <button type="button" class="refresh-button" aria-label="Refresh profile" title="Refresh profile">↻</button>
+      ${expandedContent ? '<button type="button" class="toggle-expand" aria-expanded="false">More</button>' : ''}
     </div>
   `;
 }
@@ -554,14 +567,15 @@ function showCoalition(card, user) {
   }
   if (!user.id) return;
   chrome.runtime.sendMessage({ action: 'fetchCoalition', userId: user.id }, (response) => {
-    if (chrome.runtime.lastError || !response?.success) return;
+    if (chrome.runtime.lastError || !response?.success || !card.isConnected) return;
     user.coalition = response.coalition;
     apply(user.coalition);
   });
 }
 
 // Function to show card with user data
-function showCard(userData, targetElement, { fromHover = false } = {}) {
+// With a container (the popup search) the card sits inside it instead of floating
+function showCard(userData, targetElement, { fromHover = false, expanded = false, container = null } = {}) {
   debugLog("Showing card for: " + userData.login);
   
   // Remove any existing card
@@ -575,7 +589,7 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
   
   // Create the card element
   const card = document.createElement('div');
-  card.className = 'tooltip-42 card-style';
+  card.className = expanded ? 'tooltip-42 card-style is-expanded' : 'tooltip-42 card-style';
   if (fromHover) {
     card.dataset.hover = 'true';
     card.addEventListener('mouseenter', cancelHide);
@@ -590,6 +604,7 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
 
   // Position card based on available space
   function positionCard(card, targetRect, discordPopout) {
+    if (container) return;
     // Get actual card dimensions after it's in the DOM
     const cardRect = card.getBoundingClientRect();
     const cardHeight = cardRect.height;
@@ -657,36 +672,13 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
   // Get target element position
   const targetRect = targetElement.getBoundingClientRect();
   
-  // Find Discord's user popout if it exists (expanded selectors)
-  const discordSelectors = [
-    '[class*="userPopout"]', 
-    '[class*="userPopoutContainer"]', 
-    '[class*="profilePanel"]',
-    '[class*="layerContainer"] [role="dialog"]',
-    '[aria-label*="User Profile"]',
-    '.userProfileInner',
-    '.userProfileOuter',
-    '[class*="profile"]',
-    '.root_a787bc',
-    '.profilePanel'
-  ];
-  
-  let discordPopout = null;
+  // Find Discord's user popout if it exists
   // A hover card sits next to the hovered name, not next to a Discord popout
-  for (const selector of fromHover ? [] : discordSelectors) {
-    const elements = document.querySelectorAll(selector);
-    if (elements && elements.length > 0) {
-      // Use the most recently added one (likely the active profile)
-      discordPopout = elements[elements.length - 1];
-      debugLog(`Discord popout found with selector: ${selector}`);
-      break;
-    }
-  }
-  
+  const discordPopout = fromHover ? null : findActiveDiscordPopout();
   debugLog(`Discord popout found: ${discordPopout !== null}`);
   
   // Add to DOM before positioning so we can get actual dimensions
-  document.body.appendChild(card);
+  (container || document.body).appendChild(card);
   cardVisible = true;
   
   // Position the card after it's added to DOM
@@ -716,7 +708,92 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
       removeCard();
     });
   }
+
+  // Copy 42 login to clipboard with brief confirmation
+  const copyButton = card.querySelector('.copy-login-button');
+  if (copyButton) {
+    const iconHtml = copyButton.innerHTML;
+    let resetTimer = null;
+    copyButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(userData.login);
+        copyButton.classList.add('copied');
+        copyButton.textContent = '✓';
+        copyButton.title = 'Copied';
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          if (!copyButton.isConnected) return;
+          copyButton.classList.remove('copied');
+          copyButton.innerHTML = iconHtml;
+          copyButton.title = 'Copy login';
+        }, 1200);
+      } catch {
+        debugLog('Could not copy login to clipboard');
+      }
+    });
+  }
+
+  // Toggle compact vs expanded card view and keep card within viewport
+  const toggleExpand = card.querySelector('.toggle-expand');
+  if (toggleExpand) {
+    if (expanded) {
+      toggleExpand.setAttribute('aria-expanded', 'true');
+      toggleExpand.textContent = 'Less';
+    }
+    toggleExpand.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isExpanded = card.classList.toggle('is-expanded');
+      toggleExpand.setAttribute('aria-expanded', String(isExpanded));
+      toggleExpand.textContent = isExpanded ? 'Less' : 'More';
+      const rect = targetElement.isConnected ? targetElement.getBoundingClientRect() : targetRect;
+      positionCard(card, rect, discordPopout);
+    });
+  }
+
+  // Refresh profile data on demand from expanded view, bypassing client caches
+  const refreshButton = card.querySelector('.refresh-button');
+  if (refreshButton) {
+    refreshButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (refreshButton.disabled) return;
+      refreshButton.disabled = true;
+      refreshButton.classList.add('is-loading');
+
+      const login = userData.login;
+      hoverProfiles.delete(login);
+      failedLookups.delete(login);
+
+      chrome.runtime.sendMessage(
+        { action: 'fetchUserProfile', username: login, forceRefresh: true },
+        (response) => {
+          if (!card.isConnected) return;
+          if (chrome.runtime.lastError || !response?.success || !response.data) {
+            refreshButton.disabled = false;
+            refreshButton.classList.remove('is-loading');
+            return;
+          }
+          setCachedHoverProfile(login, response.data);
+          showCard(response.data, targetElement, {
+            fromHover,
+            container,
+            expanded: card.classList.contains('is-expanded'),
+          });
+        }
+      );
+    });
+  }
   
+  // Open intra in a new tab ourselves, so nothing on the page can swallow it
+  card.querySelectorAll('.identity a, a.profile-link:not(.email-link)').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (link.getAttribute('href') === '#') return;
+      window.open(link.href, '_blank', 'noopener,noreferrer');
+    });
+  });
+
   // Prefer SW-proxied data URL (Discord CSP blocks cdn.intra.42.fr <img>)
   const imgElement = document.createElement('img');
   imgElement.alt = userData.login;
@@ -738,6 +815,10 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
   function showAvatar(dataUrl) {
     imgElement.onload = () => {
       card.querySelector('.img-placeholder')?.replaceWith(imgElement);
+      // The photo keeps its own shape, so the card's height has just changed
+      if (card.isConnected) {
+        positionCard(card, targetElement.isConnected ? targetElement.getBoundingClientRect() : targetRect, discordPopout);
+      }
     };
     imgElement.src = dataUrl;
   }
@@ -749,7 +830,7 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
     chrome.runtime.sendMessage(
       { action: 'fetchAvatar', urls: userData.possible_image_urls },
       (response) => {
-        if (chrome.runtime.lastError || !response?.dataUrl) return;
+        if (chrome.runtime.lastError || !response?.dataUrl || !card.isConnected) return;
         userData.image_data_url = response.dataUrl;
         showAvatar(response.dataUrl);
       }
@@ -757,8 +838,8 @@ function showCard(userData, targetElement, { fromHover = false } = {}) {
   }
   
   // Start a periodic check to ensure our card is removed if Discord's card is gone.
-  // Hover cards have no Discord popout and close on mouse leave instead.
-  if (!fromHover) {
+  // Hover cards and standalone clicks have no Discord popout to track.
+  if (!fromHover && discordPopout) {
     startVisibilityChecker();
   }
 }
@@ -783,7 +864,7 @@ function startVisibilityChecker() {
       }
       
       // If Discord card is gone but ours is still visible, remove ours
-      if (!discordCardVisible) {
+      if (!discordCardVisible && !isPointerOnCard()) {
         debugLog('Periodic check: Discord card gone, removing our card');
         removeCard();
       }
@@ -805,6 +886,8 @@ function clearVisibilityChecker() {
 
 const HOVER_SHOW_DELAY_MS = 200;
 const HOVER_HIDE_DELAY_MS = 300;
+const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
+const PROFILE_CACHE_MAX = 200;
 const FAILED_LOOKUP_TTL_MS = 60000;
 const HOVER_NAME_SELECTOR =
   '[class*="username"], [class*="nickname"], [class*="mention"]';
@@ -815,6 +898,33 @@ let hoveredName = null;
 let hoverShowTimer = null;
 let hoverHideTimer = null;
 let hoverRequestId = 0;
+
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.session) {
+      hoverProfiles.clear();
+      failedLookups.clear();
+    }
+  });
+}
+
+function getCachedHoverProfile(login) {
+  const entry = hoverProfiles.get(login);
+  if (!entry) return null;
+  if (Date.now() - entry.at >= PROFILE_CACHE_TTL_MS) {
+    hoverProfiles.delete(login);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCachedHoverProfile(login, data) {
+  hoverProfiles.delete(login);
+  if (hoverProfiles.size >= PROFILE_CACHE_MAX) {
+    hoverProfiles.delete(hoverProfiles.keys().next().value);
+  }
+  hoverProfiles.set(login, { at: Date.now(), data });
+}
 
 // Stricter than the click path, so passing the mouse over ordinary display
 // names does not spend 42 API requests
@@ -848,15 +958,17 @@ function scheduleHide() {
 }
 
 // Placeholder shown while loading, or the reason nothing could be loaded
-function showStatusCard(login, element, errorMessage) {
+function showStatusCard(login, element, errorMessage, { fromHover = true } = {}) {
   removeCard();
 
   const card = document.createElement('div');
   card.className = 'tooltip-42 card-style status-card';
-  card.dataset.hover = 'true';
+  if (fromHover) {
+    card.dataset.hover = 'true';
+    card.addEventListener('mouseenter', cancelHide);
+    card.addEventListener('mouseleave', scheduleHide);
+  }
   card.setAttribute('role', 'status');
-  card.addEventListener('mouseenter', cancelHide);
-  card.addEventListener('mouseleave', scheduleHide);
   card.innerHTML = `
     <div class="card-header">
       <div class="img-placeholder img-fallback-initials"></div>
@@ -897,20 +1009,24 @@ function showStatusCard(login, element, errorMessage) {
 }
 
 function requestHoverCard(login, element) {
+  if (!isAllowedServer()) return;
   // Never replace a card that was opened by a click
   if (document.querySelector('.tooltip-42:not([data-hover])')) return;
   cancelHide();
 
-  const cached = hoverProfiles.get(login);
+  const cached = getCachedHoverProfile(login);
   if (cached) {
     showCard(cached, element, { fromHover: true });
     return;
   }
 
   const failure = failedLookups.get(login);
-  if (failure && Date.now() - failure.at < FAILED_LOOKUP_TTL_MS) {
-    showStatusCard(login, element, failure.message);
-    return;
+  if (failure) {
+    if (Date.now() - failure.at < FAILED_LOOKUP_TTL_MS) {
+      showStatusCard(login, element, failure.message);
+      return;
+    }
+    failedLookups.delete(login);
   }
 
   showStatusCard(login, element);
@@ -926,10 +1042,13 @@ function requestHoverCard(login, element) {
         console.log(`42 Profile Hover: ${error}`);
         // A login prompt is not remembered, so hovering works right after login
         if (response?.code !== 'login_required') {
+          if (failedLookups.size >= PROFILE_CACHE_MAX) {
+            failedLookups.delete(failedLookups.keys().next().value);
+          }
           failedLookups.set(login, { at: Date.now(), message: error });
         }
       } else {
-        hoverProfiles.set(login, response.data);
+        setCachedHoverProfile(login, response.data);
       }
 
       // The mouse may have moved on while the profile was loading
@@ -946,6 +1065,16 @@ function requestHoverCard(login, element) {
 }
 
 document.addEventListener('mouseover', (event) => {
+  if (isExtensionPage()) return;
+  if (!isAllowedServer()) {
+    if (hoveredName) {
+      hoveredName = null;
+      cancelPendingHover();
+    }
+    if (cardVisible) removeCard();
+    return;
+  }
+  if (!(event.target instanceof Element)) return;
   if (event.target.closest('.tooltip-42')) return;
 
   const element = event.target.closest(HOVER_NAME_SELECTOR);

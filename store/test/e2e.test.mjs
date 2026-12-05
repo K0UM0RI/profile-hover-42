@@ -1,20 +1,31 @@
 // Runs the built extension service worker against the real server code, with a
 // fake 42 API, Chrome stubbed and no network.
-import test, { beforeEach } from 'node:test';
+import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import worker, { resetState } from '../server/worker.js';
+import worker, { buildProfile, resetState } from '../server/worker.js';
+
+if (!globalThis.crypto) {
+  globalThis.crypto = webcrypto;
+}
 
 const store = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = mkdtempSync(join(tmpdir(), 'ph42-'));
 execFileSync('node', [
   join(store, 'build.mjs'), '--api', 'https://server.test', '--client-id', 'u-test', '--out', dist, '--no-zip',
 ]);
+
+after(() => {
+  for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 const REDIRECT = 'https://abc.chromiumapp.org/';
 const env = {
@@ -176,7 +187,7 @@ test('the package holds no secret and no debug logging', () => {
     for (const file of files) {
       assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /s-s4t2|CLIENT_SECRET|client_secret/, file);
     }
-    assert.match(readFileSync(join(dir, 'content.js'), 'utf8'), /if \(false\)/);
+    assert.match(readFileSync(join(dir, 'content.js'), 'utf8'), /^const DEBUG = false;/m);
   }
 });
 
@@ -185,4 +196,136 @@ test('only the shared Chrome package carries the fixed key', () => {
   assert.ok(manifest(`${dist}-share`).key);
   assert.equal(manifest(dist).key, undefined);
   assert.equal(manifest(`${dist}-firefox`).key, undefined);
+});
+
+test('buildProfile prefers 42cursus over piscine and selects primary campus', () => {
+  const profile = buildProfile({
+    id: 42,
+    login: 'jdoe',
+    displayname: 'Jane Doe',
+    campus: [
+      { id: 1, name: 'Paris' },
+      { id: 16, name: 'Khouribga' },
+    ],
+    campus_users: [
+      { campus_id: 1, is_primary: false },
+      { campus_id: 16, is_primary: true },
+    ],
+    cursus_users: [
+      { cursus_id: 9, level: 4.5, cursus: { name: '42 Piscine', slug: 'c-piscine' }, skills: [] },
+      { cursus_id: 21, level: 9.25, grade: 'Member', cursus: { name: '42cursus', slug: '42cursus' }, skills: [] },
+    ],
+    projects_users: [],
+  });
+  assert.equal(profile.cursus_name, '42cursus');
+  assert.equal(profile.level, 9.25);
+  assert.equal(profile.campus, 'Khouribga');
+});
+
+test('background worker handles invalid coalition IDs and supports forceRefresh', async () => {
+  const { send } = startExtension();
+  await send({ action: 'login' });
+  const bad = await send({ action: 'fetchCoalition', userId: 'not-a-number' });
+  assert.equal(bad.success, false);
+  assert.equal(calls.filter((p) => p.includes('/coalitions')).length, 0);
+
+  await send({ action: 'fetchUserProfile', username: 'jdoe' });
+  resetState();
+  await send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true });
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
+});
+
+test('content.js login extraction ignores uppercase tags and UI headings, and blocks unsafe URLs', () => {
+  const noop = () => {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Node: { ELEMENT_NODE: 1 },
+    Element: class {},
+    MutationObserver: class { observe() {} },
+    document: { readyState: 'loading', addEventListener: noop, querySelector: () => null, querySelectorAll: () => [] },
+    window: { innerWidth: 1280, innerHeight: 720 },
+    chrome: { runtime: { sendMessage: noop } },
+  });
+  vm.runInContext(readFileSync(join(store, '..', 'content.js'), 'utf8'), ctx);
+
+  assert.equal(ctx.extract42Login('Sam [srivers]'), 'srivers');
+  assert.equal(ctx.extract42Login('Sam [DBZ]'), null);
+  assert.equal(ctx.extract42Login('Settings'), null);
+  assert.equal(ctx.extract42Login('John Doe'), null);
+  assert.equal(ctx.extract42Login('@jdoe'), 'jdoe');
+  assert.equal(ctx.extract42Login('se7tlilServer Tag'), 'se7tlil');
+  assert.equal(ctx.safeHref('javascript:alert(1)'), '#');
+  assert.equal(ctx.safeHref('https://profile.intra.42.fr/users/jdoe'), 'https://profile.intra.42.fr/users/jdoe');
+
+  const html = ctx.buildCardMarkup({
+    login: 'jdoe',
+    display_name: 'Jane Doe',
+    level: 5.25,
+    cursus_name: '42cursus',
+    intra_url: 'https://profile.intra.42.fr/users/jdoe',
+    current_projects: [{ name: 'Philosophers' }],
+    recent_projects: [{ name: 'minishell', mark: 100, validated: true }],
+    skills: [{ name: 'Unix', level: 4.5 }],
+  });
+  const [compactPart, expandedPart] = html.split('<div class="expanded-details">');
+  assert.match(compactPart, /Philosophers/);
+  assert.doesNotMatch(compactPart, /minishell|Top skills/);
+  assert.match(expandedPart, /minishell/);
+  assert.match(expandedPart, /Top skills/);
+  assert.match(html, /class="toggle-expand"/);
+  assert.match(html, /class="copy-login-button"/);
+  assert.match(html, /class="refresh-button"/);
+
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/788078738905628682/1070659312705343548' };
+  assert.equal(ctx.isAllowedServer(), true);
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/111111111111111111/222222222222222222' };
+  assert.equal(ctx.isAllowedServer(), false);
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/@me/123456' };
+  assert.equal(ctx.isAllowedServer(), false);
+  ctx.window.location = { hostname: '', pathname: '/demo/index.html' };
+  assert.equal(ctx.isAllowedServer(), true);
+});
+
+test('popup search reads a login and draws the card inside the popup', async () => {
+  const element = () => ({
+    dataset: {}, value: '', textContent: '', hidden: false,
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    replaceChildren() {}, focus() {},
+  });
+  const elements = { status: element(), action: element(), search: element(), query: element(), 'search-status': element(), result: element() };
+  const sent = [];
+  const shown = [];
+  const ctx = vm.createContext({
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    MutationObserver: class { observe() { throw new Error('page observer must stay off in the popup'); } },
+    document: { readyState: 'complete', body: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], getElementById: (id) => elements[id] },
+    window: { location: { protocol: 'chrome-extension:', hostname: 'abc' } },
+    chrome: {
+      permissions: { contains: async () => true },
+      runtime: {
+        getManifest: () => ({ host_permissions: [], content_scripts: [{ matches: [] }] }),
+        sendMessage: async (message) => {
+          sent.push(message);
+          return message.action === 'status' ? { success: true, login: 'tester' } : { success: true, data: { login: message.username } };
+        },
+      },
+    },
+  });
+  for (const file of ['content.js', 'popup.js']) vm.runInContext(readFileSync(join(dist, file), 'utf8'), ctx);
+  ctx.showCard = (data, anchor, options) => shown.push([data.login, options.container]);
+
+  assert.equal(ctx.readLogin('Jane [jdoe]'), 'jdoe');
+  assert.equal(ctx.readLogin(' @JDoe '), 'jdoe');
+  assert.equal(ctx.readLogin('../auth'), null);
+  await new Promise((resolve) => setTimeout(resolve, 0)); // let the popup finish starting
+  assert.equal(elements.search.hidden, false);
+  await ctx.findProfile('jdoe');
+  // Copied, because the message object comes from the popup's own context
+  assert.deepEqual({ ...sent.at(-1) }, { action: 'fetchUserProfile', username: 'jdoe' });
+  assert.deepEqual(shown, [['jdoe', elements.result]]);
 });
