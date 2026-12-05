@@ -166,14 +166,14 @@ function requestProfileForClick(username, anchorEl) {
     (response) => {
       if (requestId !== activeRequestId) return;
       if (chrome.runtime.lastError) {
-        console.log('42 Profile Hover:', chrome.runtime.lastError.message);
+        console.log('1337 Discord Profile Hover:', chrome.runtime.lastError.message);
         return;
       }
       if (response && response.success && response.data) {
         debugLog(`Received data for ${username}`);
         showCard(response.data, anchorEl);
       } else if (response && response.error) {
-        console.log(`42 Profile Hover: ${response.error}`);
+        console.log(`1337 Discord Profile Hover: ${response.error}`);
         if (response.code === 'login_required' && anchorEl.isConnected) {
           showStatusCard(username, anchorEl, response.error, { fromHover: false });
         }
@@ -1039,7 +1039,7 @@ function requestHoverCard(login, element) {
         (response?.success && response.data ? null : response?.error || 'No response');
 
       if (error) {
-        console.log(`42 Profile Hover: ${error}`);
+        console.log(`1337 Discord Profile Hover: ${error}`);
         // A login prompt is not remembered, so hovering works right after login
         if (response?.code !== 'login_required') {
           if (failedLookups.size >= PROFILE_CACHE_MAX) {

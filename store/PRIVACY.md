@@ -1,4 +1,4 @@
-# Privacy policy: Profile Hover for 42
+# Privacy policy: 1337 Discord Profile Hover
 
 This is an unofficial tool. It is not made or endorsed by 42.
 

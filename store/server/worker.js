@@ -1,4 +1,4 @@
-// Server for "Profile Hover for 42" (Cloudflare Worker).
+// Server for "1337 Discord Profile Hover" (Cloudflare Worker).
 //
 // It is the only place that knows the 42 client secret. Students log in with
 // 42, receive a signed session from this server, and read profiles through it.
