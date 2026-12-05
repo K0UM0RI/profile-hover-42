@@ -289,3 +289,43 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   ctx.window.location = { hostname: '', pathname: '/demo/index.html' };
   assert.equal(ctx.isAllowedServer(), true);
 });
+
+test('popup search reads a login and draws the card inside the popup', async () => {
+  const element = () => ({
+    dataset: {}, value: '', textContent: '', hidden: false,
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    replaceChildren() {}, focus() {},
+  });
+  const elements = { status: element(), action: element(), search: element(), query: element(), 'search-status': element(), result: element() };
+  const sent = [];
+  const shown = [];
+  const ctx = vm.createContext({
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    MutationObserver: class { observe() { throw new Error('page observer must stay off in the popup'); } },
+    document: { readyState: 'complete', body: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], getElementById: (id) => elements[id] },
+    window: { location: { protocol: 'chrome-extension:', hostname: 'abc' } },
+    chrome: {
+      permissions: { contains: async () => true },
+      runtime: {
+        getManifest: () => ({ host_permissions: [], content_scripts: [{ matches: [] }] }),
+        sendMessage: async (message) => {
+          sent.push(message);
+          return message.action === 'status' ? { success: true, login: 'tester' } : { success: true, data: { login: message.username } };
+        },
+      },
+    },
+  });
+  for (const file of ['content.js', 'popup.js']) vm.runInContext(readFileSync(join(dist, file), 'utf8'), ctx);
+  ctx.showCard = (data, anchor, options) => shown.push([data.login, options.container]);
+
+  assert.equal(ctx.readLogin('Jane [jdoe]'), 'jdoe');
+  assert.equal(ctx.readLogin(' @JDoe '), 'jdoe');
+  assert.equal(ctx.readLogin('../auth'), null);
+  await new Promise((resolve) => setTimeout(resolve, 0)); // let the popup finish starting
+  assert.equal(elements.search.hidden, false);
+  await ctx.findProfile('jdoe');
+  // Copied, because the message object comes from the popup's own context
+  assert.deepEqual({ ...sent.at(-1) }, { action: 'fetchUserProfile', username: 'jdoe' });
+  assert.deepEqual(shown, [['jdoe', elements.result]]);
+});

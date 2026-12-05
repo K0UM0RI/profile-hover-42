@@ -9,11 +9,13 @@
   --text: #ededed;
   --secondary: #a1a1a6;
   --muted: #85858b;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Discord's own font. Numbers use it too, with equal-width digits. */
+  --font: var(--font-primary, "gg sans"), "gg sans", "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: var(--font);
   position: fixed;
   z-index: 9999;
   box-sizing: border-box;
-  width: 268px;
+  width: 320px;
   max-height: calc(100vh - 20px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -24,13 +26,15 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  font: 400 12px/18px "gg sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
   text-align: left;
-  transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tooltip-42.is-expanded {
-  width: 312px;
-  font-size: 13px;
+  width: 360px;
+  font-size: 14px;
   line-height: 20px;
 }
 
@@ -45,44 +49,21 @@
 .tooltip-42 dd,
 .tooltip-42 h4 { margin: 0; padding: 0; list-style: none; }
 
-/* Photo and identity */
-.tooltip-42 .card-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-}
+/* Photo and identity. The photo is full width from the first view, at its
+   own shape: never cropped. */
+.tooltip-42 .card-header { position: relative; }
 .tooltip-42 .img-placeholder,
-.tooltip-42 .user-avatar {
-  display: block;
-  flex: none;
-  width: 52px;
-  height: 52px;
-  border-radius: 10px;
-}
-.tooltip-42 .user-avatar { object-fit: cover; object-position: 50% 25%; }
+.tooltip-42 .user-avatar { display: block; width: 100%; height: 240px; }
+.tooltip-42 .user-avatar { height: auto; max-height: 45vh; object-fit: contain; background: var(--raised); }
+.tooltip-42.is-expanded .user-avatar { max-height: 60vh; }
 .tooltip-42 .img-placeholder { display: grid; place-items: center; background: var(--raised); color: var(--muted); }
-.tooltip-42 .img-fallback-initials { font: 400 18px/1 var(--mono); }
+.tooltip-42 .img-fallback-initials { font: 400 36px/1 var(--mono); }
 
-.tooltip-42.is-expanded .card-header {
-  display: block;
-  padding: 0;
-}
-.tooltip-42.is-expanded .img-placeholder,
-.tooltip-42.is-expanded .user-avatar {
-  width: 100%;
-  height: 168px;
-  border-radius: 0;
-}
-.tooltip-42.is-expanded .img-fallback-initials { font-size: 36px; }
-
-.tooltip-42 .user-info { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 0; }
+.tooltip-42 .user-info { display: flex; min-width: 0; flex-direction: column; padding: 10px 12px 0; }
 .tooltip-42.is-expanded .user-info { padding: 12px 14px 0; }
-.tooltip-42 .identity { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-right: 22px; }
-.tooltip-42.is-expanded .identity { padding-right: 0; }
-.tooltip-42 .user-info strong { min-width: 0; font-size: 14px; line-height: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tooltip-42.is-expanded .user-info strong { font-size: 17px; line-height: 22px; white-space: normal; overflow-wrap: anywhere; }
+.tooltip-42 .identity { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.tooltip-42 .user-info strong { min-width: 0; font-size: 16px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.tooltip-42.is-expanded .user-info strong { font-size: 18px; line-height: 23px; }
 .tooltip-42 .user-info a:hover { text-decoration: underline; }
 .tooltip-42 .sub-identity { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
 .tooltip-42 .login-group { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
@@ -110,7 +91,7 @@
 .tooltip-42 .presence.online { color: var(--text); font-family: var(--mono); }
 .tooltip-42 .presence.online::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #4cc38a; }
 
-.tooltip-42 .chips { display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 2px; margin-top: 4px; color: var(--secondary); font-size: 11px; }
+.tooltip-42 .chips { display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 2px; margin: 4px 0 10px; color: var(--secondary); font-size: 11px; }
 .tooltip-42.is-expanded .chips { margin-top: 8px; font-size: 12px; }
 .tooltip-42 .coalition-tag { display: flex; align-items: center; gap: 5px; color: var(--text); }
 .tooltip-42 .coalition-tag::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--accent); }
@@ -186,11 +167,18 @@
 .tooltip-42 a.profile-link,
 .tooltip-42 button.toggle-expand,
 .tooltip-42 button.refresh-button {
-  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  margin: 0;
   border: 0;
-  border-radius: 7px;
-  font: 500 12px/28px inherit;
-  text-align: center;
+  border-radius: 8px;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -202,7 +190,7 @@
 .tooltip-42 a.profile-link.secondary:hover,
 .tooltip-42 button.toggle-expand:hover,
 .tooltip-42 button.refresh-button:hover { background: #2d2d30; }
-.tooltip-42 button.refresh-button { width: 28px; padding: 0; font-size: 14px; }
+.tooltip-42 button.refresh-button { width: 34px; padding: 0; font-size: 16px; }
 .tooltip-42 button.refresh-button:disabled { opacity: 0.6; cursor: default; }
 .tooltip-42 button.refresh-button.is-loading { animation: ph42-spin 700ms linear infinite; }
 .tooltip-42:not(.is-expanded) a.profile-link.email-link,
@@ -215,6 +203,7 @@
 /* Loading and error states */
 .tooltip-42.status-card .tooltip-details { padding-bottom: 12px; color: var(--secondary); }
 .tooltip-42.status-card:not(:has(.skeleton-line)) .img-placeholder { display: none; }
+.tooltip-42.status-card:not(:has(.skeleton-line)) .user-info { padding: 12px 36px 10px 12px; }
 .tooltip-42 .skeleton-line { height: 7px; margin: 10px 0; padding: 0; border: 0; border-radius: 4px; background: var(--raised); }
 .tooltip-42 .tooltip-details > .skeleton-line { padding: 0; border: 0; }
 .tooltip-42 .skeleton-line:nth-child(even) { width: 64%; }

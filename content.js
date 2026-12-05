@@ -12,6 +12,11 @@ function isAllowedServer() {
   return Boolean(match && ALLOWED_GUILD_IDS.has(match[1]));
 }
 
+// The popup loads this file only to draw cards, so page listeners stay off there
+function isExtensionPage() {
+  return /-extension:$/.test(window.location?.protocol || '');
+}
+
 // Helper function to log in development
 function debugLog(message) {
   if (DEBUG) {
@@ -297,7 +302,7 @@ const profileCardObserver = new MutationObserver((mutations) => {
           }
           
           // If a Discord profile card was removed and our card is visible, remove ours too
-          if (isDiscordCard && cardVisible && !document.querySelector('.tooltip-42[data-hover]')) {
+          if (isDiscordCard && cardVisible && !isPointerOnCard() && !document.querySelector('.tooltip-42[data-hover]')) {
             debugLog('Discord profile card removed, removing 42 profile card');
             removeCard();
             break;
@@ -310,7 +315,7 @@ const profileCardObserver = new MutationObserver((mutations) => {
 
 // Start observing the document for Discord profile cards
 function init() {
-  if (initialized || !document.body) return;
+  if (initialized || !document.body || isExtensionPage()) return;
   initialized = true;
   debugLog('Starting Discord profile card observer');
   profileCardObserver.observe(document.body, {
@@ -327,6 +332,7 @@ if (document.readyState === 'loading') {
 
 // Single click handler for opening cards on username click or dismissing outside clicks
 document.addEventListener('click', (event) => {
+  if (isExtensionPage()) return;
   if (!isAllowedServer()) {
     if (cardVisible) removeCard();
     return;
@@ -386,6 +392,10 @@ document.addEventListener('click', (event) => {
     debugLog(`No valid 42 login found in: ${discordName}`);
   }
 });
+
+function isPointerOnCard() {
+  return Boolean(document.querySelector('.tooltip-42:hover'));
+}
 
 // Function to remove the card
 function removeCard() {
@@ -564,7 +574,8 @@ function showCoalition(card, user) {
 }
 
 // Function to show card with user data
-function showCard(userData, targetElement, { fromHover = false, expanded = false } = {}) {
+// With a container (the popup search) the card sits inside it instead of floating
+function showCard(userData, targetElement, { fromHover = false, expanded = false, container = null } = {}) {
   debugLog("Showing card for: " + userData.login);
   
   // Remove any existing card
@@ -593,6 +604,7 @@ function showCard(userData, targetElement, { fromHover = false, expanded = false
 
   // Position card based on available space
   function positionCard(card, targetRect, discordPopout) {
+    if (container) return;
     // Get actual card dimensions after it's in the DOM
     const cardRect = card.getBoundingClientRect();
     const cardHeight = cardRect.height;
@@ -666,7 +678,7 @@ function showCard(userData, targetElement, { fromHover = false, expanded = false
   debugLog(`Discord popout found: ${discordPopout !== null}`);
   
   // Add to DOM before positioning so we can get actual dimensions
-  document.body.appendChild(card);
+  (container || document.body).appendChild(card);
   cardVisible = true;
   
   // Position the card after it's added to DOM
@@ -764,6 +776,7 @@ function showCard(userData, targetElement, { fromHover = false, expanded = false
           setCachedHoverProfile(login, response.data);
           showCard(response.data, targetElement, {
             fromHover,
+            container,
             expanded: card.classList.contains('is-expanded'),
           });
         }
@@ -771,6 +784,16 @@ function showCard(userData, targetElement, { fromHover = false, expanded = false
     });
   }
   
+  // Open intra in a new tab ourselves, so nothing on the page can swallow it
+  card.querySelectorAll('.identity a, a.profile-link:not(.email-link)').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (link.getAttribute('href') === '#') return;
+      window.open(link.href, '_blank', 'noopener,noreferrer');
+    });
+  });
+
   // Prefer SW-proxied data URL (Discord CSP blocks cdn.intra.42.fr <img>)
   const imgElement = document.createElement('img');
   imgElement.alt = userData.login;
@@ -792,6 +815,10 @@ function showCard(userData, targetElement, { fromHover = false, expanded = false
   function showAvatar(dataUrl) {
     imgElement.onload = () => {
       card.querySelector('.img-placeholder')?.replaceWith(imgElement);
+      // The photo keeps its own shape, so the card's height has just changed
+      if (card.isConnected) {
+        positionCard(card, targetElement.isConnected ? targetElement.getBoundingClientRect() : targetRect, discordPopout);
+      }
     };
     imgElement.src = dataUrl;
   }
@@ -837,7 +864,7 @@ function startVisibilityChecker() {
       }
       
       // If Discord card is gone but ours is still visible, remove ours
-      if (!discordCardVisible) {
+      if (!discordCardVisible && !isPointerOnCard()) {
         debugLog('Periodic check: Discord card gone, removing our card');
         removeCard();
       }
@@ -1038,6 +1065,7 @@ function requestHoverCard(login, element) {
 }
 
 document.addEventListener('mouseover', (event) => {
+  if (isExtensionPage()) return;
   if (!isAllowedServer()) {
     if (hoveredName) {
       hoveredName = null;

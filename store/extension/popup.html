@@ -3,13 +3,21 @@
 <head>
   <meta charset="utf-8">
   <title>Profile Hover for 42</title>
+  <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <h1>Profile Hover for 42</h1>
   <p id="status" role="status">Checking your login</p>
+  <form id="search" hidden>
+    <input id="query" type="text" placeholder="42 login" aria-label="42 login" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40">
+    <button type="submit">Search</button>
+  </form>
+  <p id="search-status" role="status" hidden></p>
+  <div id="result"></div>
   <button id="action" type="button" hidden></button>
   <p class="note">Unofficial. Not made or endorsed by 42.</p>
+  <script src="content.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

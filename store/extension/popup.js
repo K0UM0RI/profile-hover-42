@@ -1,5 +1,9 @@
 const status = document.getElementById('status');
 const button = document.getElementById('action');
+const search = document.getElementById('search');
+const query = document.getElementById('query');
+const searchStatus = document.getElementById('search-status');
+const result = document.getElementById('result');
 let currentLogin = null;
 
 function show(login, error) {
@@ -14,7 +18,52 @@ function show(login, error) {
   button.dataset.action = login ? 'logout' : 'login';
   button.disabled = false;
   button.hidden = false;
+  search.hidden = !login;
+  if (!login) {
+    result.replaceChildren();
+    say('');
+  } else {
+    query.focus();
+  }
 }
+
+function say(message) {
+  searchStatus.textContent = message;
+  searchStatus.hidden = !message;
+}
+
+// Accepts "jdoe", "@jdoe" or a whole nickname such as "Jane [jdoe]"
+function readLogin(text) {
+  const value = text.trim().toLowerCase();
+  const login = value.match(/\[\s*([a-z0-9_-]+)\s*\]/)?.[1] || value.replace(/^@/, '');
+  return /^[a-z][a-z0-9_-]{1,19}$/.test(login) ? login : null;
+}
+
+let latestSearch = 0;
+
+async function findProfile(text) {
+  const request = ++latestSearch;
+  result.replaceChildren();
+  const login = readLogin(text);
+  if (!login) return say('Type a 42 login, such as jdoe.');
+  say('Searching');
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({ action: 'fetchUserProfile', username: login });
+  } catch (error) {
+    response = { success: false, error: error.message };
+  }
+  if (request !== latestSearch) return;
+  if (response?.code === 'login_required') return show(null, response.error);
+  if (!response?.success) return say(response?.error || 'No response');
+  say('');
+  showCard(response.data, search, { container: result });
+}
+
+search.addEventListener('submit', (event) => {
+  event.preventDefault();
+  findProfile(query.value);
+});
 
 async function send(action) {
   try {
