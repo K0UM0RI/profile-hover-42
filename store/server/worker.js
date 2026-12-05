@@ -10,7 +10,8 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 500;
 const USAGE_MAX_ENTRIES = 2000;
 const REQUESTS_PER_MINUTE = 60;
-const LOGIN_REQUESTS_PER_MINUTE = 20;
+const LOGIN_REQUESTS_PER_MINUTE = 120;
+const LOGIN_FAILURES_PER_MINUTE = 20;
 const LOGIN_PATTERN = /^[a-z][a-z0-9_-]{1,19}$/;
 
 // Per-instance memory. It is lost when the Worker restarts, which is fine.
@@ -88,7 +89,7 @@ async function requireSession(request, env) {
 }
 
 // Best effort: counts per Worker instance, enough to stop a runaway client
-function rateLimit(key, limit = REQUESTS_PER_MINUTE) {
+function recordUsage(key) {
   const minute = Math.floor(Date.now() / 60000);
   if (usage.size >= USAGE_MAX_ENTRIES) {
     for (const [k, v] of usage) {
@@ -99,8 +100,23 @@ function rateLimit(key, limit = REQUESTS_PER_MINUTE) {
   const entry = usage.get(key);
   if (!entry || entry.minute !== minute) {
     usage.set(key, { minute, count: 1 });
-  } else if (++entry.count > limit) {
-    throw new HttpError(429, 'Too many lookups, wait a minute');
+    return 1;
+  }
+  entry.count += 1;
+  return entry.count;
+}
+
+function rateLimit(key, limit = REQUESTS_PER_MINUTE, message = 'Too many lookups, wait a minute') {
+  if (recordUsage(key) > limit) {
+    throw new HttpError(429, message);
+  }
+}
+
+function checkRateLimit(key, limit, message) {
+  const minute = Math.floor(Date.now() / 60000);
+  const entry = usage.get(key);
+  if (entry && entry.minute === minute && entry.count >= limit) {
+    throw new HttpError(429, message);
   }
 }
 
@@ -296,8 +312,17 @@ async function route(request, env) {
 
   if (pathname === '/auth/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST');
-    rateLimit(`login:${request.headers.get('CF-Connecting-IP') || 'unknown'}`, LOGIN_REQUESTS_PER_MINUTE);
-    return logIn(request, env);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    checkRateLimit(`login-fail:${ip}`, LOGIN_FAILURES_PER_MINUTE, 'Too many failed login attempts, wait a minute');
+    rateLimit(`login:${ip}`, LOGIN_REQUESTS_PER_MINUTE, 'Too many login attempts, wait a minute');
+    try {
+      return await logIn(request, env);
+    } catch (error) {
+      if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
+        recordUsage(`login-fail:${ip}`);
+      }
+      throw error;
+    }
   }
 
   const profile = pathname.match(/^\/profiles\/([^/]+)$/);
