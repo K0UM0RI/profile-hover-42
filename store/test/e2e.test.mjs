@@ -280,6 +280,12 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.match(html, /class="copy-login-button"/);
   assert.match(html, /class="refresh-button"/);
 
+  // Default: allowed on any Discord server
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/111111111111111111/222222222222222222' };
+  assert.equal(ctx.isAllowedServer(), true);
+
+  // When restricted via setting: only allowed on the 1337 server (and non-Discord pages)
+  ctx.setOnly1337Server(true);
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/788078738905628682/1070659312705343548' };
   assert.equal(ctx.isAllowedServer(), true);
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/111111111111111111/222222222222222222' };
@@ -288,16 +294,24 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.equal(ctx.isAllowedServer(), false);
   ctx.window.location = { hostname: '', pathname: '/demo/index.html' };
   assert.equal(ctx.isAllowedServer(), true);
+
+  ctx.setOnly1337Server(false);
+  ctx.window.location = { hostname: 'discord.com', pathname: '/channels/@me/123456' };
+  assert.equal(ctx.isAllowedServer(), true);
 });
 
 test('popup search reads a login and draws the card inside the popup', async () => {
   const element = () => ({
-    dataset: {}, value: '', textContent: '', hidden: false,
+    dataset: {}, value: '', textContent: '', hidden: false, checked: false,
     listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
     replaceChildren() {}, focus() {},
   });
-  const elements = { status: element(), action: element(), search: element(), query: element(), 'search-status': element(), result: element() };
+  const elements = {
+    status: element(), action: element(), search: element(), query: element(),
+    'search-status': element(), result: element(), 'server-setting': element(), 'only-1337': element(),
+  };
+  const saved = { only1337Server: true };
   const sent = [];
   const shown = [];
   const ctx = vm.createContext({
@@ -307,6 +321,12 @@ test('popup search reads a login and draws the card inside the popup', async () 
     window: { location: { protocol: 'chrome-extension:', hostname: 'abc' } },
     chrome: {
       permissions: { contains: async () => true },
+      storage: {
+        local: {
+          get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, saved[k]])),
+          set: async (values) => Object.assign(saved, values),
+        },
+      },
       runtime: {
         getManifest: () => ({ host_permissions: [], content_scripts: [{ matches: [] }] }),
         sendMessage: async (message) => {
@@ -324,6 +344,11 @@ test('popup search reads a login and draws the card inside the popup', async () 
   assert.equal(ctx.readLogin('../auth'), null);
   await new Promise((resolve) => setTimeout(resolve, 0)); // let the popup finish starting
   assert.equal(elements.search.hidden, false);
+  assert.equal(elements['server-setting'].hidden, false);
+  assert.equal(elements['only-1337'].checked, true);
+  elements['only-1337'].checked = false;
+  elements['only-1337'].listeners.change();
+  assert.equal(saved.only1337Server, false);
   await ctx.findProfile('jdoe');
   // Copied, because the message object comes from the popup's own context
   assert.deepEqual({ ...sent.at(-1) }, { action: 'fetchUserProfile', username: 'jdoe' });

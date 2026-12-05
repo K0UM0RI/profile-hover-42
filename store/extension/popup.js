@@ -4,6 +4,8 @@ const search = document.getElementById('search');
 const query = document.getElementById('query');
 const searchStatus = document.getElementById('search-status');
 const result = document.getElementById('result');
+const serverSetting = document.getElementById('server-setting');
+const only1337 = document.getElementById('only-1337');
 let currentLogin = null;
 
 function show(login, error) {
@@ -18,6 +20,7 @@ function show(login, error) {
   button.dataset.action = login ? 'logout' : 'login';
   button.disabled = false;
   button.hidden = false;
+  if (serverSetting) serverSetting.hidden = false;
   search.hidden = !login;
   if (!login) {
     result.replaceChildren();
@@ -80,6 +83,19 @@ function askForAccess() {
   button.dataset.action = 'access';
   button.disabled = false;
   button.hidden = false;
+  if (serverSetting) serverSetting.hidden = true;
+}
+
+async function loadSettings() {
+  if (!only1337 || !chrome.storage?.local?.get) return;
+  const { only1337Server } = await chrome.storage.local.get('only1337Server');
+  only1337.checked = Boolean(only1337Server);
+}
+
+if (only1337) {
+  only1337.addEventListener('change', () => {
+    chrome.storage?.local?.set?.({ only1337Server: only1337.checked });
+  });
 }
 
 function neededOrigins() {
@@ -90,6 +106,7 @@ function neededOrigins() {
 async function start() {
   const wanted = neededOrigins();
   if (!(await chrome.permissions.contains({ origins: wanted }))) return askForAccess();
+  await loadSettings();
   const result = await send('status');
   show(result?.login || null, result?.success === false ? result.error : null);
 }
