@@ -247,7 +247,7 @@ test('buildProfile prefers 42cursus over piscine and selects primary campus', ()
   assert.equal(profile.campus, 'Khouribga');
 });
 
-test('background worker handles invalid coalition IDs and supports forceRefresh', async () => {
+test('background worker handles invalid coalition IDs and forceRefresh bypasses worker cache', async () => {
   const { send } = startExtension();
   await send({ action: 'login' });
   const bad = await send({ action: 'fetchCoalition', userId: 'not-a-number' });
@@ -255,9 +255,20 @@ test('background worker handles invalid coalition IDs and supports forceRefresh'
   assert.equal(calls.filter((p) => p.includes('/coalitions')).length, 0);
 
   await send({ action: 'fetchUserProfile', username: 'jdoe' });
-  resetState();
   await send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true });
   assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
+
+  await send({ action: 'fetchCoalition', userId: 7 });
+  await send({ action: 'fetchCoalition', userId: 7, forceRefresh: true });
+  assert.equal(calls.filter((p) => p === '/v2/users/7/coalitions').length, 2);
+
+  // Refresh rate limit (10/min per user; 2 already used above)
+  let throttled;
+  for (let i = 0; i < 9; i++) {
+    throttled = await send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true });
+  }
+  assert.equal(throttled.success, false);
+  assert.match(throttled.error, /Too many refreshes/);
 });
 
 test('content.js login extraction ignores uppercase tags and UI headings, and blocks unsafe URLs', () => {
