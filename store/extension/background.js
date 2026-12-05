@@ -4,8 +4,14 @@
 if (typeof importScripts === 'function') importScripts('config.js');
 
 const { API_BASE, CLIENT_ID } = self.CONFIG;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const PROFILE_CACHE_MAX = 200;
+const AVATAR_CACHE_MAX = 100;
+
 const profiles = new Map();
+const coalitions = new Map();
 const avatars = new Map();
+const pending = new Map();
 
 class LoginRequired extends Error {
   constructor() {
@@ -18,7 +24,9 @@ const getSession = async () => (await chrome.storage.local.get('session')).sessi
 
 async function logOut() {
   profiles.clear();
+  coalitions.clear();
   avatars.clear();
+  pending.clear();
   await chrome.storage.local.remove(['session', 'login']);
 }
 
@@ -41,6 +49,7 @@ async function logIn() {
   });
 
   const result = await chrome.identity.launchWebAuthFlow({ url: authUrl.href, interactive: true });
+  if (!result) throw new Error('Login was cancelled');
   const params = new URL(result).searchParams;
   if (params.get('state') !== state || !params.get('code')) {
     throw new Error('Login was not completed');
@@ -70,14 +79,39 @@ async function serverGet(path) {
   return readJson(response);
 }
 
-// Keeps one request per key, and forgets it if it fails
-function once(store, key, load) {
-  if (!store.has(key)) {
-    const request = load();
-    store.set(key, request);
-    request.catch(() => store.delete(key));
+function cacheGet(store, key) {
+  const entry = store.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt && entry.expiresAt <= Date.now()) {
+    store.delete(key);
+    return undefined;
   }
-  return store.get(key);
+  store.delete(key);
+  store.set(key, entry);
+  return entry.value;
+}
+
+function cacheSet(store, key, value, maxEntries, ttlMs = 0) {
+  store.delete(key);
+  if (store.size >= maxEntries) store.delete(store.keys().next().value);
+  store.set(key, { value, expiresAt: ttlMs ? Date.now() + ttlMs : 0 });
+}
+
+// Keeps one in-flight request per key and caches successful results with a TTL
+function once(store, key, load, { max = PROFILE_CACHE_MAX, ttlMs = CACHE_TTL_MS } = {}) {
+  const hit = cacheGet(store, key);
+  if (hit !== undefined) return Promise.resolve(hit);
+  const pendingKey = `${store === coalitions ? 'c' : 'p'}:${key}`;
+  if (!pending.has(pendingKey)) {
+    const request = load()
+      .then((value) => {
+        cacheSet(store, key, value, max, ttlMs);
+        return value;
+      })
+      .finally(() => pending.delete(pendingKey));
+    pending.set(pendingKey, request);
+  }
+  return pending.get(pendingKey);
 }
 
 // The 42 image server refuses anonymous requests, so this uses the student's
@@ -101,10 +135,11 @@ async function fetchImageAsDataUrl(url) {
 
 async function fetchAvatar(urls) {
   for (const url of urls) {
-    if (avatars.has(url)) return avatars.get(url);
+    const cached = cacheGet(avatars, url);
+    if (cached) return cached;
     const dataUrl = await fetchImageAsDataUrl(url);
     if (dataUrl) {
-      avatars.set(url, dataUrl);
+      cacheSet(avatars, url, dataUrl, AVATAR_CACHE_MAX);
       return dataUrl;
     }
   }
@@ -123,15 +158,21 @@ const handlers = {
     await logOut();
     return { success: true };
   },
-  async fetchUserProfile({ username }) {
+  async fetchUserProfile({ username, forceRefresh = false }) {
     // Checked first, so cached profiles are not shown after logging out
     if (!(await getSession())) throw new LoginRequired();
-    const login = String(username || '');
+    const login = String(username || '').trim().toLowerCase();
+    if (!login) throw new Error('Invalid login');
+    if (forceRefresh) profiles.delete(login);
     const data = await once(profiles, login, () => serverGet(`/profiles/${encodeURIComponent(login)}`));
     return { success: true, data };
   },
-  async fetchCoalition({ userId }) {
-    const { coalition } = await serverGet(`/coalitions/${Number(userId)}`);
+  async fetchCoalition({ userId, forceRefresh = false }) {
+    if (!(await getSession())) throw new LoginRequired();
+    const id = Number(userId);
+    if (!Number.isInteger(id) || id <= 0) return { success: false, coalition: null };
+    if (forceRefresh) coalitions.delete(id);
+    const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}`));
     return { success: Boolean(coalition), coalition };
   },
   async fetchAvatar({ urls }) {
@@ -141,7 +182,9 @@ const handlers = {
 };
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (!Object.hasOwn(handlers, request.action)) return false;
+  if (!request || typeof request.action !== 'string' || !Object.hasOwn(handlers, request.action)) {
+    return false;
+  }
   handlers[request.action](request)
     .then(sendResponse)
     .catch((error) => sendResponse({ success: false, error: error.message, code: error.code }));

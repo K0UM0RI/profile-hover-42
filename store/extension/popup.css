@@ -1,5 +1,7 @@
+html { overflow-y: auto; }
+
 body {
-  width: 280px;
+  width: 360px;
   margin: 0;
   padding: 16px;
   background: #19191b;
@@ -10,7 +12,31 @@ body {
 h1 { margin: 0 0 8px; font-size: 16px; line-height: 24px; font-weight: 600; }
 p { margin: 0 0 12px; color: #a1a1a6; }
 
-button {
+#search { display: flex; gap: 8px; margin: 0 0 12px; }
+#search[hidden], #search-status[hidden] { display: none; }
+#query {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid #333336;
+  border-radius: 8px;
+  background: #232325;
+  color: #ededed;
+  font: 400 13px/1 system-ui, sans-serif;
+}
+#query:focus-visible { outline: 2px solid #ededed; outline-offset: 1px; }
+#search > button { width: auto; padding: 0 16px; margin: 0; }
+#result:not(:empty) { margin-bottom: 12px; }
+/* The popup scrolls as a whole, so the card flows inside it. The card must not
+   be a scroll box of its own (overflow hidden counts as one): with the card's
+   overscroll containment, the mouse wheel would stop there. */
+#result .tooltip-42 { position: relative; width: 100%; max-height: none; overflow: clip; overscroll-behavior: auto; box-shadow: none; }
+#result .tooltip-42 .user-avatar { max-height: none; }
+#result .card-actions { position: static; }
+
+body > button {
   width: 100%;
   height: 36px;
   margin-bottom: 12px;
@@ -22,8 +48,10 @@ button {
   cursor: pointer;
 }
 
-button.secondary { background: #232325; color: #ededed; font-weight: 400; }
-button:disabled { opacity: 0.6; cursor: default; }
-button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
+#search > button { height: 36px; border: 0; border-radius: 8px; background: #ededed; color: #141415; font: 600 13px/1 system-ui, sans-serif; cursor: pointer; }
+
+body > button.secondary { background: #232325; color: #ededed; font-weight: 400; }
+body > button:disabled, #search > button:disabled { opacity: 0.6; cursor: default; }
+body > button:focus-visible, #search > button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
 
 .note { margin: 0; color: #85858b; font-size: 12px; line-height: 16px; }

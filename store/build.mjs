@@ -2,7 +2,7 @@
 //
 //   node store/build.mjs --api https://name.account.workers.dev --client-id u-...
 //
-// content.js, styles.css are shared with the development extension in the root.
+// Shared content.js and styles.css live in the repository root.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -27,20 +27,33 @@ const out = option('out') || join(store, 'dist');
 const firefoxOut = option('firefox-out') || `${out}-firefox`;
 // Firefox derives the login redirect address from this ID. Do not change it
 // after publishing.
-const FIREFOX_ID = 'profile-hover-42@extension';
+const FIREFOX_ID = option('firefox-id') || 'profile-hover-42@extension';
 // Public key that gives the shared Chrome package the same ID on every computer
 // (odjjcjcdkclompgcnnidkmngnnlgplib). The Web Store rejects it, so only that package has it.
 const SHARE_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA794RZkVt2kEmPPpdZhmltbss80QDWSNTyollaZo/g0nnupEJ+sVeXkj8Xmw8LYr8sN9BEn1Yg6dUsga9h4NU5OP6XLA75K7uKAeXLFjyf9pzehbwE/9wd0spBUDx3D3oWL/TDeJGBP0AjGFnf1jlStB1e06irp5a/xJmsduXfwIvhqwzpuS2sPuxKWF9F0Gy5TuYMGH2IBwOuMrfhcF2etj1CvWAdJn4PBChMgUkbZHVFegYQxxua3GBMM8+zzegjE7vhfeTKvo+wDRa+ZrHH4DKOoIxKLLEy6PJM2lFnHKTUM1Ucbb7NvMzJQvm0wtjRXycG5Kp+VWNRAzk6iLaAwIDAQAB';
-if (!/^https:\/\/[a-z0-9.-]+$/i.test(api)) fail('Pass --api https://your-server (no path)');
+let parsedApi;
+try {
+  parsedApi = new URL(api);
+} catch {
+  fail('Pass --api https://your-server (no path)');
+}
+const isLocalDev =
+  parsedApi.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsedApi.hostname);
+if (
+  (parsedApi.protocol !== 'https:' && !isLocalDev) ||
+  (parsedApi.pathname !== '/' && parsedApi.pathname !== '')
+) {
+  fail('Pass --api https://your-server (no path)');
+}
 if (!/^u-[a-z0-9-]+$/i.test(clientId)) fail("Pass --client-id with the app's UID (starts with u-)");
 
 const content = readFileSync(join(root, 'content.js'), 'utf8');
-const debugSwitch = /if \(true\) \{ \/\/ Set to true during development/;
-if (!debugSwitch.test(content)) fail('content.js: debug switch not found');
+const debugSwitch = /^const DEBUG = true;/m;
+if (!debugSwitch.test(content)) fail('content.js: DEBUG switch not found');
 
 const icons = Object.fromEntries([16, 32, 48, 128].map((size) => [size, `icons/icon${size}.png`]));
-const discord = ['*://discord.com/*', '*://*.discord.com/*'];
+const discord = ['https://discord.com/*', 'https://*.discord.com/*'];
 const manifest = {
   manifest_version: 3,
   name: 'Profile Hover for 42',
@@ -95,7 +108,7 @@ for (const target of targets) {
   cpSync(join(store, 'extension', 'icons'), join(dir, 'icons'), { recursive: true });
   cpSync(join(root, 'styles.css'), join(dir, 'styles.css'));
   for (const file of target.extras || []) cpSync(join(store, 'extension', file), join(dir, file));
-  writeFileSync(join(dir, 'content.js'), content.replace(debugSwitch, 'if (false) { // Off in the store build'));
+  writeFileSync(join(dir, 'content.js'), content.replace(debugSwitch, 'const DEBUG = false;'));
   writeFileSync(
     join(dir, 'config.js'),
     `self.CONFIG = ${JSON.stringify({ API_BASE: api, CLIENT_ID: clientId }, null, 2)};\n`
@@ -108,7 +121,14 @@ for (const target of targets) {
   if (!args.includes('--no-zip')) {
     const zip = join(store, target.zip);
     rmSync(zip, { force: true });
-    execFileSync('zip', ['-qr', zip, '.', '-x', '*.DS_Store'], { cwd: dir });
+    try {
+      execFileSync('zip', ['-qr', zip, '.', '-x', '*.DS_Store'], { cwd: dir });
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        fail('The "zip" command is not installed. Install zip or pass --no-zip.');
+      }
+      throw error;
+    }
     console.log(`Package: ${zip}`);
   }
   console.log(`Unpacked build: ${dir}`);

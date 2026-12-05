@@ -5,11 +5,14 @@ card. Discord nicknames like `Name [login]` work best.
 
 Unofficial. Not made or endorsed by 42.
 
+On Discord the card currently appears only in the 1337 server. The extension's
+popup can search any login.
+
 <p align="center">
-  <img src="demo/screenshot.png" width="640" alt="The profile card open next to a Discord user popout, with personal details blurred">
+  <img src="demo/screenshot.png" width="700" alt="The profile card in its first view and expanded, with the face, name and login blurred">
 </p>
 
-<p align="center"><sub>The card on Discord. Personal details are blurred.</sub></p>
+<p align="center"><sub>First view, and after clicking More. The face, name and login are blurred.</sub></p>
 
 ## How it works
 
@@ -27,8 +30,9 @@ You need a 42 API app and a free Cloudflare account. Follow
 node store/build.mjs --api https://YOUR_SERVER --client-id YOUR_APP_UID
 ```
 
-`store/server/wrangler.toml` and the `SHARE_KEY` in `store/build.mjs` belong to
-the original deployment. Replace the app UID and redirect addresses with yours.
+`store/server/wrangler.toml`, `SHARE_KEY`, and `FIREFOX_ID` in `store/build.mjs`
+belong to the original deployment. Replace the app UID, redirect addresses, and
+Firefox add-on ID (or pass `--firefox-id`) with yours.
 
 ## Tests
 
