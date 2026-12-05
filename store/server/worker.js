@@ -23,16 +23,17 @@ let appToken = null;
 let appTokenPending = null;
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, headers = {}) {
     super(message);
     this.status = status;
+    this.headers = headers;
   }
 }
 
-const json = (body, status = 200) =>
+const json = (body, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extraHeaders },
   });
 
 const list = (value) => (value || '').split(',').map((v) => v.trim()).filter(Boolean);
@@ -119,6 +120,24 @@ function checkRateLimit(key, limit, message) {
   if (entry && entry.minute === minute && entry.count >= limit) {
     throw new HttpError(429, message);
   }
+}
+
+function getUsageCount(key, minute) {
+  const entry = usage.get(key);
+  return entry && entry.minute === minute ? entry.count : 0;
+}
+
+function rateLimitHeaders(login) {
+  const minute = Math.floor(Date.now() / 60000);
+  const lookupsUsed = getUsageCount(`user:${login}`, minute);
+  const refreshesUsed = getUsageCount(`refresh:${login}`, minute);
+  return {
+    'X-RateLimit-Limit': String(REQUESTS_PER_MINUTE),
+    'X-RateLimit-Remaining': String(Math.max(0, REQUESTS_PER_MINUTE - lookupsUsed)),
+    'X-RateLimit-Reset': String((minute + 1) * 60),
+    'X-RefreshLimit-Limit': String(REFRESH_REQUESTS_PER_MINUTE),
+    'X-RefreshLimit-Remaining': String(Math.max(0, REFRESH_REQUESTS_PER_MINUTE - refreshesUsed)),
+  };
 }
 
 // ---- 42 API ----------------------------------------------------------------
@@ -332,19 +351,27 @@ async function route(request, env) {
   if (request.method !== 'GET' || (!profile && !coalition)) throw new HttpError(404, 'Not found');
 
   const session = await requireSession(request, env);
-  rateLimit(`user:${session.login}`);
   const refresh = searchParams.get('refresh') === '1';
-  if (refresh) {
-    rateLimit(`refresh:${session.login}`, REFRESH_REQUESTS_PER_MINUTE, 'Too many refreshes, wait a minute');
+  try {
+    rateLimit(`user:${session.login}`);
+    if (refresh) {
+      rateLimit(`refresh:${session.login}`, REFRESH_REQUESTS_PER_MINUTE, 'Too many refreshes, wait a minute');
+    }
+  } catch (error) {
+    if (error instanceof HttpError) error.headers = rateLimitHeaders(session.login);
+    throw error;
   }
+  const headers = rateLimitHeaders(session.login);
 
   if (profile) {
     const login = profile[1];
-    if (!LOGIN_PATTERN.test(login)) throw new HttpError(400, 'Invalid login');
+    if (!LOGIN_PATTERN.test(login)) throw new HttpError(400, 'Invalid login', headers);
     return json(
       await cached(`user:${login}`, async () => buildProfile(await apiGet(env, `/users/${login}`)), {
         bypassCache: refresh,
-      })
+      }),
+      200,
+      headers
     );
   }
 
@@ -357,7 +384,9 @@ async function route(request, env) {
         return { coalition: last ? { name: last.name, color: last.color } : null };
       },
       { bypassCache: refresh }
-    )
+    ),
+    200,
+    headers
   );
 }
 
@@ -366,7 +395,7 @@ export default {
     try {
       return await route(request, env);
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status);
+      if (error instanceof HttpError) return json({ error: error.message }, error.status, error.headers);
       console.error(error);
       return json({ error: 'Server error' }, 500);
     }

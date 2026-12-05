@@ -258,6 +258,12 @@ test('background worker handles invalid coalition IDs and forceRefresh bypasses 
   await send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true });
   assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
 
+  const statusAfter = await send({ action: 'status' });
+  assert.equal(statusAfter.rateLimit.lookupsUsed, 2);
+  assert.equal(statusAfter.rateLimit.lookupsLimit, 60);
+  assert.equal(statusAfter.rateLimit.refreshesUsed, 1);
+  assert.equal(statusAfter.rateLimit.refreshesLimit, 10);
+
   await send({ action: 'fetchCoalition', userId: 7 });
   await send({ action: 'fetchCoalition', userId: 7, forceRefresh: true });
   assert.equal(calls.filter((p) => p === '/v2/users/7/coalitions').length, 2);
@@ -345,9 +351,11 @@ test('popup search reads a login and draws the card inside the popup', async () 
   });
   const elements = {
     status: element(), action: element(), search: element(), query: element(),
-    'search-status': element(), result: element(), 'server-setting': element(), 'only-1337': element(),
+    'search-status': element(), result: element(), 'rate-limit': element(),
+    'server-setting': element(), 'only-1337': element(),
   };
   const saved = { only1337Server: true };
+  let storageListener;
   const sent = [];
   const shown = [];
   const ctx = vm.createContext({
@@ -362,12 +370,21 @@ test('popup search reads a login and draws the card inside the popup', async () 
           get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, saved[k]])),
           set: async (values) => Object.assign(saved, values),
         },
+        onChanged: {
+          addListener: (fn) => (storageListener = fn),
+        },
       },
       runtime: {
         getManifest: () => ({ host_permissions: [], content_scripts: [{ matches: [] }] }),
         sendMessage: async (message) => {
           sent.push(message);
-          return message.action === 'status' ? { success: true, login: 'tester' } : { success: true, data: { login: message.username } };
+          return message.action === 'status'
+            ? {
+                success: true,
+                login: 'tester',
+                rateLimit: { lookupsUsed: 3, lookupsLimit: 60, refreshesUsed: 1, refreshesLimit: 10, resetAt: Date.now() + 30000 },
+              }
+            : { success: true, data: { login: message.username } };
         },
       },
     },
@@ -380,6 +397,14 @@ test('popup search reads a login and draws the card inside the popup', async () 
   assert.equal(ctx.readLogin('../auth'), null);
   await new Promise((resolve) => setTimeout(resolve, 0)); // let the popup finish starting
   assert.equal(elements.search.hidden, false);
+  assert.equal(elements['rate-limit'].hidden, false);
+  assert.equal(elements['rate-limit'].textContent, 'Lookups: 3/60 · Refreshes: 1/10 (per min)');
+  storageListener(
+    { rateLimit: { newValue: { lookupsUsed: 50, lookupsLimit: 60, refreshesUsed: 2, refreshesLimit: 10, resetAt: Date.now() + 30000 } } },
+    'local'
+  );
+  assert.equal(elements['rate-limit'].textContent, 'Lookups: 50/60 · Refreshes: 2/10 (per min)');
+  assert.equal(elements['rate-limit'].className, 'rate-limit warn');
   assert.equal(elements['server-setting'].hidden, false);
   assert.equal(elements['only-1337'].checked, true);
   elements['only-1337'].checked = false;
