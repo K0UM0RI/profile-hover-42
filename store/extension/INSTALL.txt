@@ -1,4 +1,4 @@
-Profile Hover for 42 - install in Chrome, Edge or Brave
+1337 Discord Profile Hover - install in Chrome, Edge or Brave
 Unofficial. Not made or endorsed by 42.
 
 1. Unzip this file into a folder you will keep. Deleting it removes the extension.

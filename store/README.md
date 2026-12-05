@@ -1,4 +1,4 @@
-# Publishing "Profile Hover for 42"
+# Publishing "1337 Discord Profile Hover"
 
 The packages are built from this folder plus `content.js` and `styles.css` in
 the repository root.
