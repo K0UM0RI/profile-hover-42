@@ -14,7 +14,7 @@ find_node() {
     echo "$found"
     return 0
   fi
-  for candidate in /usr/local/bin/node /usr/bin/node; do
+  for candidate in /usr/local/bin/node /usr/bin/node "$HOME/.volta/bin/node" "$HOME"/.nvm/versions/node/*/bin/node; do
     if [ -x "$candidate" ]; then
       echo "$candidate"
       return 0
@@ -23,21 +23,27 @@ find_node() {
   return 1
 }
 
+node_major() {
+  "$1" -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0
+}
+
 NODE_BIN="$(find_node || true)"
-if [ -z "$NODE_BIN" ]; then
-  echo "Node.js not found. Attempting to install via system package manager..."
+if [ -z "$NODE_BIN" ] || [ "$(node_major "$NODE_BIN")" -lt 18 ]; then
+  echo "Node.js v18+ not found. Attempting to install via system package manager..."
   if command -v apt-get >/dev/null 2>&1; then
     sudo apt-get update && sudo apt-get install -y nodejs
   elif command -v dnf >/dev/null 2>&1; then
     sudo dnf install -y nodejs
   elif command -v pacman >/dev/null 2>&1; then
     sudo pacman -S --noconfirm nodejs
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper install -y nodejs
   fi
   NODE_BIN="$(find_node || true)"
 fi
 
-if [ -z "$NODE_BIN" ]; then
-  echo "Node.js (v18+) was not found. Install it from https://nodejs.org and run this script again." >&2
+if [ -z "$NODE_BIN" ] || [ "$(node_major "$NODE_BIN")" -lt 18 ]; then
+  echo "Node.js (v18+) is required. Install it from https://nodejs.org and run this script again." >&2
   exit 1
 fi
 
