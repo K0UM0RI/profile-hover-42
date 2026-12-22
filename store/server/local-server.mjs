@@ -69,7 +69,10 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer(handleRequest);
+let ipv6Server = null;
+
+async function handleRequest(req, res) {
   try {
     const url = `http://${req.headers.host || `${host}:${port}`}${req.url || '/'}`;
     const headers = new Headers();
@@ -101,7 +104,7 @@ const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: 'Local server error' }));
   }
-});
+}
 
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE' && quietIfRunning) {
@@ -113,4 +116,10 @@ server.on('error', (error) => {
 
 server.listen(port, host, () => {
   console.log(`1337 Discord Profile Hover local server listening on http://${host}:${port}`);
+  // Also bind IPv6 loopback so Windows Chrome's `localhost` lookup doesn't stall waiting for ::1
+  if (host === '127.0.0.1') {
+    ipv6Server = createServer(handleRequest);
+    ipv6Server.on('error', () => {});
+    ipv6Server.listen(port, '::1');
+  }
 });
