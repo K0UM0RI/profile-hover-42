@@ -1,22 +1,29 @@
 @echo off
 setlocal
 
-where node >nul 2>&1
+call :find_node
+if defined NODE_EXE goto :have_node
+
+echo Node.js ^(v18+^) was not found on Windows.
+where winget >nul 2>&1
 if errorlevel 1 (
-  if not exist "%ProgramFiles%\nodejs\node.exe" (
-    if not exist "%LocalAppData%\Programs\nodejs\node.exe" (
-      echo Node.js ^(v18+^) is not installed on Windows.
-      echo.
-      echo Install it in PowerShell / Command Prompt with:
-      echo   winget install OpenJS.NodeJS.LTS
-      echo or download it from https://nodejs.org
-      echo.
-      echo Then run this script again.
-      pause
-      exit /b 1
-    )
-  )
+  echo winget is not available. Please install Node.js LTS from https://nodejs.org and run this script again.
+  pause
+  exit /b 1
 )
+
+echo Installing Node.js LTS via winget...
+winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements
+call :find_node
+if not defined NODE_EXE (
+  echo Could not locate node.exe after installation.
+  echo Try closing this window and running install-startup.bat again, or install from https://nodejs.org
+  pause
+  exit /b 1
+)
+
+:have_node
+echo Using Node.js: %NODE_EXE%
 
 set "SCRIPT_DIR=%~dp0"
 set "TARGET=%SCRIPT_DIR%start-server.vbs"
@@ -38,3 +45,15 @@ echo Starting local server now...
 wscript.exe "%TARGET%"
 echo Done.
 pause
+exit /b 0
+
+:find_node
+set "NODE_EXE="
+if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe" & exit /b 0
+if exist "%ProgramFiles(x86)%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles(x86)%\nodejs\node.exe" & exit /b 0
+if exist "%LocalAppData%\Programs\nodejs\node.exe" set "NODE_EXE=%LocalAppData%\Programs\nodejs\node.exe" & exit /b 0
+for /f "delims=" %%I in ('where node 2^>nul') do (
+  set "NODE_EXE=%%I"
+  exit /b 0
+)
+exit /b 1
