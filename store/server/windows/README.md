@@ -3,7 +3,7 @@
 Runs `store/server/worker.js` natively on Windows with Node.js (v18+) and zero npm packages.
 
 ## 1. Prerequisites
-- **Node.js** (v18+) installed on Windows (`node -v` in PowerShell / Command Prompt).
+- **Node.js** (v18+) on Windows — `install-startup.bat` installs Node.js LTS automatically via `winget` if it's missing.
 - A 42 OAuth app created at `https://profile.intra.42.fr/oauth/applications/new` with Redirect URI:
   ```
   https://odjjcjcdkclompgcnnidkmngnnlgplib.chromiumapp.org/

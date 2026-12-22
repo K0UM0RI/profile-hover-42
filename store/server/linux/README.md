@@ -3,7 +3,7 @@
 Runs `store/server/worker.js` natively on Linux with Node.js (v18+) and zero npm packages.
 
 ## 1. Prerequisites
-- **Node.js** (v18+) installed (`node -v`).
+- **Node.js** (v18+) on Linux — `install-startup.sh` attempts to install `nodejs` automatically via `apt-get`, `dnf`, `pacman`, or `zypper` if it's missing.
 - A 42 OAuth app created at `https://profile.intra.42.fr/oauth/applications/new` with Redirect URI:
   ```
   https://odjjcjcdkclompgcnnidkmngnnlgplib.chromiumapp.org/
