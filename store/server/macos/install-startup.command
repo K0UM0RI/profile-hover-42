@@ -8,14 +8,32 @@ PLIST_DIR="$HOME/Library/LaunchAgents"
 PLIST_PATH="$PLIST_DIR/$LABEL.plist"
 LOG_PATH="$HOME/Library/Logs/profile-hover-42-server.log"
 
-NODE_BIN="$(command -v node || true)"
-if [ -z "$NODE_BIN" ]; then
+find_node() {
+  local found
+  found="$(command -v node || true)"
+  if [ -n "$found" ]; then
+    echo "$found"
+    return 0
+  fi
   for candidate in /opt/homebrew/bin/node /usr/local/bin/node; do
     if [ -x "$candidate" ]; then
-      NODE_BIN="$candidate"
-      break
+      echo "$candidate"
+      return 0
     fi
   done
+  return 1
+}
+
+NODE_BIN="$(find_node || true)"
+if [ -z "$NODE_BIN" ]; then
+  BREW_BIN="$(command -v brew || true)"
+  [ -z "$BREW_BIN" ] && [ -x /opt/homebrew/bin/brew ] && BREW_BIN=/opt/homebrew/bin/brew
+  [ -z "$BREW_BIN" ] && [ -x /usr/local/bin/brew ] && BREW_BIN=/usr/local/bin/brew
+  if [ -n "$BREW_BIN" ]; then
+    echo "Node.js not found. Installing via Homebrew..."
+    "$BREW_BIN" install node
+    NODE_BIN="$(find_node || true)"
+  fi
 fi
 
 if [ -z "$NODE_BIN" ]; then
