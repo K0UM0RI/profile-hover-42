@@ -3,10 +3,18 @@
 Hover a 1337 / 42 login on Discord in your browser and see that student's profile
 card. You can also search any login directly from the extension's popup.
 
-**Zero server required:** the extension talks directly to the 42 Intra API using
-your own 42 API application credentials stored locally in your browser.
+**Zero server required:** everything runs directly inside your browser extension
+using your own 42 API application credentials — no external proxy server, no
+local Node.js server, and no terminal setup needed.
 
-Unofficial. Not made or endorsed by 1337, 42 or Discord.
+Unofficial. Not made or endorsed by 1337, 42, or Discord.
+
+## Download
+
+| Browser | File |
+|---|---|
+| Chrome, Edge, Brave | [**Download for Chrome**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-chrome-share.zip) |
+| Firefox 140 or newer | [**Download for Firefox**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.zip) |
 
 <p align="center">
   <img src="demo/screenshot.png" width="700" alt="The profile card in its first view and expanded, with the photo and all student details blurred">
@@ -14,41 +22,48 @@ Unofficial. Not made or endorsed by 1337, 42 or Discord.
 
 <p align="center"><sub>First view, and after clicking More. The photo and all student details are blurred.</sub></p>
 
-## Setup (Chrome, Edge, Brave)
+## Install in Chrome, Edge, or Brave
 
-1. Build the extension (requires Node.js):
-   ```bash
-   node store/build.mjs --no-zip
-   ```
-2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select `store/dist-share`.
-3. Click the extension icon in your browser toolbar:
-   - Click the **42 Intra API** link to create a free 42 API app (any Redirect URI like `http://localhost` works).
-   - Paste your **Client ID (UID)** (`u-...`) and **Client Secret** (`s-...`), then click **Connect to 42 API**.
-4. Reload Discord in your browser and hover any 42 login (e.g., `Name [login]` or `login`).
+1. Download [**profile-hover-42-chrome-share.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-chrome-share.zip) and unzip it into a folder you will keep.
+2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and select that folder.
+4. Click the extension icon in your browser toolbar:
+   - Click the **42 Intra API** link to create a free 42 API app at `https://profile.intra.42.fr/oauth/applications/new` (any Redirect URI like `http://localhost` works).
+   - Paste your **Client ID (UID)** (`u-...`) and **Client Secret** (`s-...`) — typed fields stay saved even if you click off the popup to copy the second key.
+   - Click **Connect to 42 API**.
+5. Refresh Discord in your browser and hover any 42 login (such as `Name [login]` or `login`).
 
-When 42 rotates your app secret, just open the extension popup, click **Update API key**, and paste the new secret.
+> **Secret rotation:** 42 rotates app secrets periodically. When that happens, open the extension popup, click **Update API key**, and paste the new secret.
+>
+> **Updating the extension:** Download the latest zip, replace the files in your folder, and click **Reload** in `chrome://extensions`.
 
-## Setup (Firefox)
+## Install in Firefox
 
-1. Run `node store/build.mjs --no-zip`.
-2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick `store/dist-firefox/manifest.json`.
-3. Click the extension icon, allow permissions if asked, and enter your 42 API UID & Secret.
-4. Reload Discord.
+1. Download [**profile-hover-42-firefox.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.zip).
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on** and choose the downloaded zip.
+4. Click the extension icon, allow permissions if prompted, and enter your 42 API **Client ID** and **Client Secret**.
+5. Refresh Discord.
 
 ## Features
 
 - Profile card with photo, level, coalition, campus, seat, and projects in progress.
 - **More** shows evaluation points, wallet, recent projects, skills, and email.
 - Copy login, refresh card, or open the student's profile on intra.
-- Search any login from the popup.
-- Optional **Only show cards on the 1337 Discord server** filter.
-- Built-in 42 API rate pacing (~2 req/s), timeouts, and automatic retries for transient `429`/`5xx` errors.
+- Search any 42 login directly from the popup.
+- Optional **Only show cards on the 1337 Discord server** toggle.
+- Built-in 42 API rate pacing (~2 req/s), 10s timeouts, automatic retries on `429`/`5xx`, and avatar download deduplication.
+- Credentials are stored locally in your browser (`chrome.storage.local`) and sent only to `https://api.intra.42.fr`. See [store/PRIVACY.md](store/PRIVACY.md).
 
-## How it works
+## Build from source
 
-- `content.js`, `styles.css`: detects 42 logins on Discord and renders the profile card.
-- `store/extension/background.js`: talks directly to `https://api.intra.42.fr` and `https://cdn.intra.42.fr` using credentials saved locally in `chrome.storage.local`.
-- `store/extension/popup.*`: in-extension UI for connecting/updating your 42 API keys, searching logins, and toggling settings.
+Requires Node.js v18+ (zero npm dependencies):
+
+```bash
+node store/build.mjs
+```
+
+This creates unpacked builds (`store/dist`, `store/dist-share`, `store/dist-firefox`) and `.zip` packages (`store/profile-hover-42.zip`, `store/profile-hover-42-chrome-share.zip`, `store/profile-hover-42-firefox.zip`). Pass `--no-zip` to skip zipping.
 
 ## Tests
 

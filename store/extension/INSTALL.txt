@@ -1,12 +1,18 @@
 1337 Discord Profile Hover - install in Chrome, Edge or Brave
-Unofficial. Not made or endorsed by 42.
+Unofficial. Direct 42 API — no external or local server required.
 
 1. Unzip this file into a folder you will keep. Deleting it removes the extension.
 2. Open chrome://extensions
 3. Turn on "Developer mode" (top right).
 4. Click "Load unpacked" and choose that folder.
-5. Click the extension icon, then "Log in with 42".
+5. Click the extension icon in your browser toolbar:
+   - Click the "42 Intra API" link to create a free 42 API app
+     (any Redirect URI such as http://localhost works).
+   - Paste your Client ID (UID, starts with u-) and Client Secret (starts with s-).
+   - Click "Connect to 42 API".
+   (Your typed values stay saved if you click outside the popup to copy the second key.)
 6. Refresh Discord in the browser and hover a name such as "Name [login]".
 
 Photos may need you to be signed in to intra.42.fr in the same browser.
-To update, replace the folder's files with the new ones and click reload.
+When 42 rotates your app secret, open the extension popup and click "Update API key".
+To update the extension, replace this folder's files with the new ones and click Reload.

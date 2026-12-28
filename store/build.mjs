@@ -100,10 +100,21 @@ for (const target of targets) {
     try {
       execFileSync('zip', ['-qr', zip, '.', '-x', '*.DS_Store'], { cwd: dir });
     } catch (error) {
-      if (error.code === 'ENOENT') {
+      if (error.code === 'ENOENT' && process.platform === 'win32') {
+        execFileSync(
+          'powershell',
+          [
+            '-NoProfile',
+            '-Command',
+            `Compress-Archive -Path '${join(dir, '*').replace(/'/g, "''")}' -DestinationPath '${zip.replace(/'/g, "''")}' -Force`,
+          ],
+          { cwd: dir }
+        );
+      } else if (error.code === 'ENOENT') {
         fail('The "zip" command is not installed. Install zip or pass --no-zip.');
+      } else {
+        throw error;
       }
-      throw error;
     }
     console.log(`Package: ${zip}`);
   }
