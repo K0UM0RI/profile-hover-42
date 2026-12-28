@@ -884,7 +884,7 @@ if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
 if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes.session) {
+    if (changes.credentials || changes.session) {
       hoverProfiles.clear();
       failedLookups.clear();
     }

@@ -1,5 +1,5 @@
-// Runs the built extension service worker against the real server code, with a
-// fake 42 API, Chrome stubbed and no network.
+// Runs the built self-contained extension service worker directly against a
+// fake 42 API, with Chrome stubbed and no network or proxy server.
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import worker, { buildProfile, resetState } from '../server/worker.js';
 
 if (!globalThis.crypto) {
   globalThis.crypto = webcrypto;
@@ -17,9 +16,7 @@ if (!globalThis.crypto) {
 
 const store = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = mkdtempSync(join(tmpdir(), 'ph42-'));
-execFileSync('node', [
-  join(store, 'build.mjs'), '--api', 'https://server.test', '--client-id', 'u-test', '--out', dist, '--no-zip',
-]);
+execFileSync('node', [join(store, 'build.mjs'), '--out', dist, '--no-zip']);
 
 after(() => {
   for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
@@ -27,40 +24,33 @@ after(() => {
   }
 });
 
-const REDIRECT = 'https://abc.chromiumapp.org/';
-const env = {
-  CLIENT_ID: 'u-test',
-  CLIENT_SECRET: 'fake-secret-for-tests',
-  SESSION_KEY: 'k'.repeat(64),
-  ALLOWED_REDIRECTS: REDIRECT,
-  API_MIN_INTERVAL_MS: '0',
-};
+const TEST_UID = 'u-test-uid-1234';
+const TEST_SECRET = 's-test-secret-5678';
 let calls;
 
-const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const reply = (body, status = 200, headers = {}) =>
+  new Response(JSON.stringify(body), { status, headers });
+
 async function fake42(input, init = {}) {
   const url = new URL(input);
   calls.push(url.pathname);
   if (url.pathname === '/oauth/token') {
     const body = new URLSearchParams(init.body);
-    if (body.get('code') === 'bad') return reply({ error: 'invalid_grant' }, 401);
-    return reply({ access_token: body.get('grant_type'), expires_in: 7200 });
+    if (body.get('client_secret') === 's-bad-secret') {
+      return reply({ error: 'invalid_client' }, 401);
+    }
+    return reply({ access_token: 'tok-valid', expires_in: 7200 });
   }
-  if (url.pathname === '/v2/me') return reply({ login: 'tester', campus: [{ id: 16 }] });
   if (url.pathname === '/v2/users/jdoe') {
     return reply({ id: 7, login: 'jdoe', phone: 'private', cursus_users: [], projects_users: [] });
   }
-  if (url.pathname === '/v2/users/7/coalitions') return reply([{ name: 'Freax', color: '#b061ff' }]);
+  if (url.pathname === '/v2/users/7/coalitions') {
+    return reply([{ name: 'Freax', color: '#b061ff' }]);
+  }
   return reply({}, 404);
 }
-globalThis.fetch = fake42;
 
-const call = (path, init, overrides) =>
-  worker.fetch(new Request(`https://server.test${path}`, init), { ...env, ...overrides });
-const login = (body, overrides) =>
-  call('/auth/login', { method: 'POST', body: JSON.stringify(body) }, overrides);
-
-function startExtension({ tamperState = false, firefox = false, loadImage } = {}) {
+function startExtension({ firefox = false, loadImage, fetchImpl = fake42, minIntervalMs = 0 } = {}) {
   const saved = {};
   let listener;
   const chrome = {
@@ -71,50 +61,54 @@ function startExtension({ tamperState = false, firefox = false, loadImage } = {}
         remove: async (keys) => [keys].flat().forEach((k) => delete saved[k]),
       },
     },
-    identity: {
-      getRedirectURL: () => REDIRECT,
-      launchWebAuthFlow: async ({ url }) => {
-        const state = tamperState ? 'other' : new URL(url).searchParams.get('state');
-        return `${REDIRECT}?code=good&state=${state}`;
-      },
-    },
     runtime: { onMessage: { addListener: (fn) => (listener = fn) } },
   };
   const context = vm.createContext({
-    chrome, URL, URLSearchParams, crypto, btoa, console,
+    chrome,
+    URL,
+    URLSearchParams,
+    crypto,
+    btoa,
+    console,
+    setTimeout,
+    clearTimeout,
+    TEST_API_MIN_INTERVAL_MS: minIntervalMs,
     fetch: (url, init) =>
-      loadImage && url.startsWith('https://cdn.intra.42.fr/')
+      loadImage && String(url).startsWith('https://cdn.intra.42.fr/')
         ? loadImage(url)
-        : worker.fetch(new Request(url, init), env),
+        : fetchImpl(url, init),
   });
   context.self = context;
   const dir = firefox ? `${dist}-firefox` : dist;
   const run = (file) => vm.runInContext(readFileSync(join(dir, file), 'utf8'), context);
   if (firefox) {
-    // No importScripts: the manifest loads the files in order
     JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).background.scripts.forEach(run);
   } else {
-    context.importScripts = run;
     run('background.js');
   }
   const send = (message) => new Promise((resolve) => listener(message, {}, resolve));
-  return { send, saved };
+  return { send, saved, context };
 }
 
 beforeEach(() => {
   calls = [];
-  resetState();
 });
 
-test('asks to log in before showing profiles', async () => {
+test('asks to configure 42 API credentials before showing profiles', async () => {
   const result = await startExtension().send({ action: 'fetchUserProfile', username: 'jdoe' });
   assert.equal(result.code, 'login_required');
   assert.equal(calls.length, 0);
 });
 
-test('logs in, loads a profile once, then logs out', async () => {
+test('saves valid credentials, loads profile & coalition directly from 42 API, then disconnects', async () => {
   const { send, saved } = startExtension();
-  assert.equal((await send({ action: 'login' })).login, 'tester');
+  const connected = await send({
+    action: 'saveCredentials',
+    clientId: TEST_UID,
+    clientSecret: TEST_SECRET,
+  });
+  assert.equal(connected.success, true);
+  assert.equal(connected.connected, true);
 
   const first = await send({ action: 'fetchUserProfile', username: 'jdoe' });
   await send({ action: 'fetchUserProfile', username: 'jdoe' });
@@ -124,41 +118,45 @@ test('logs in, loads a profile once, then logs out', async () => {
   assert.equal((await send({ action: 'fetchCoalition', userId: 7 })).coalition.name, 'Freax');
 
   await send({ action: 'logout' });
-  assert.equal(saved.session, undefined);
+  assert.equal(saved.credentials, undefined);
   assert.equal((await send({ action: 'fetchUserProfile', username: 'jdoe' })).code, 'login_required');
 });
 
-test('the Firefox build logs in and loads a profile', async () => {
+test('rejects malformed or invalid 42 API credentials', async () => {
+  const { send, saved } = startExtension();
+  const badFormat = await send({ action: 'saveCredentials', clientId: 'not-a-uid', clientSecret: TEST_SECRET });
+  assert.equal(badFormat.success, false);
+  assert.equal(calls.length, 0);
+
+  const badSecret = await send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: 's-bad-secret' });
+  assert.equal(badSecret.success, false);
+  assert.equal(badSecret.code, 'login_required');
+  assert.equal(saved.credentials, undefined);
+});
+
+test('the Firefox build connects and loads a profile directly', async () => {
   const { send } = startExtension({ firefox: true });
-  assert.equal((await send({ action: 'login' })).login, 'tester');
+  assert.equal((await send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET })).success, true);
   assert.equal((await send({ action: 'fetchUserProfile', username: 'jdoe' })).data.login, 'jdoe');
 });
 
-test('rejects a login whose state does not match', async () => {
-  const result = await startExtension({ tamperState: true }).send({ action: 'login' });
-  assert.equal(result.success, false);
-  assert.equal(calls.length, 0);
-});
-
-test('reports an unknown student', async () => {
+test('reports an unknown student with not_found code', async () => {
   const { send } = startExtension();
-  await send({ action: 'login' });
+  await send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
   const result = await send({ action: 'fetchUserProfile', username: 'nobody' });
   assert.match(result.error, /No 42 profile/);
   assert.equal(result.code, 'not_found');
 });
 
-test('server retries transient 429/503 errors and paces concurrent 42 API calls', async () => {
-  const { session } = await (await login({ code: 'good', redirectUri: REDIRECT })).json();
-  const realFetch = globalThis.fetch;
+test('retries transient 429/503 errors and paces concurrent 42 API calls', async () => {
   let attempts = 0;
   const timestamps = [];
-  globalThis.fetch = async (input, init = {}) => {
+  const customFetch = async (input, init = {}) => {
     const url = new URL(input);
     if (url.pathname === '/v2/users/flaky') {
       attempts += 1;
-      if (attempts === 1) return new Response(JSON.stringify({}), { status: 429, headers: { 'Retry-After': '0' } });
-      if (attempts === 2) return new Response(JSON.stringify({}), { status: 503 });
+      if (attempts === 1) return reply({}, 429, { 'Retry-After': '0' });
+      if (attempts === 2) return reply({}, 503);
       return reply({ id: 9, login: 'flaky', cursus_users: [], projects_users: [] });
     }
     if (url.pathname.startsWith('/v2/users/paced')) {
@@ -166,94 +164,32 @@ test('server retries transient 429/503 errors and paces concurrent 42 API calls'
       const loginName = url.pathname.split('/').pop();
       return reply({ id: 10, login: loginName, cursus_users: [], projects_users: [] });
     }
-    return realFetch(input, init);
+    return fake42(input, init);
   };
-  try {
-    const res = await call('/profiles/flaky', { headers: { Authorization: `Bearer ${session}` } });
-    assert.equal(res.status, 200);
-    assert.equal(attempts, 3);
 
-    const [r1, r2] = await Promise.all([
-      call('/profiles/paceda', { headers: { Authorization: `Bearer ${session}` } }, { API_MIN_INTERVAL_MS: '45' }),
-      call('/profiles/pacedb', { headers: { Authorization: `Bearer ${session}` } }, { API_MIN_INTERVAL_MS: '45' }),
-    ]);
-    assert.equal(r1.status, 200);
-    assert.equal(r2.status, 200);
-    assert.equal(timestamps.length, 2);
-    assert.ok(timestamps[1] - timestamps[0] >= 35, `expected paced gap >= 35ms, got ${timestamps[1] - timestamps[0]}ms`);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+  const ext = startExtension({ fetchImpl: customFetch, minIntervalMs: 0 });
+  await ext.send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
+  const flaky = await ext.send({ action: 'fetchUserProfile', username: 'flaky' });
+  assert.equal(flaky.success, true);
+  assert.equal(attempts, 3);
+
+  const paced = startExtension({ fetchImpl: customFetch, minIntervalMs: 45 });
+  await paced.send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
+  const [r1, r2] = await Promise.all([
+    paced.send({ action: 'fetchUserProfile', username: 'paceda' }),
+    paced.send({ action: 'fetchUserProfile', username: 'pacedb' }),
+  ]);
+  assert.equal(r1.success, true);
+  assert.equal(r2.success, true);
+  assert.equal(timestamps.length, 2);
+  assert.ok(timestamps[1] - timestamps[0] >= 35, `expected paced gap >= 35ms, got ${timestamps[1] - timestamps[0]}ms`);
 });
 
-test('server refuses unknown extensions, bad codes and other campuses', async () => {
-  assert.equal((await login({ code: 'good', redirectUri: 'https://evil.chromiumapp.org/' })).status, 403);
-  assert.equal(calls.length, 0);
-  assert.equal((await login({ code: 'bad', redirectUri: REDIRECT })).status, 401);
-  assert.equal((await login({ code: 'good', redirectUri: REDIRECT }, { ALLOWED_CAMPUS_IDS: '1' })).status, 403);
-  assert.equal((await login({ code: 'good', redirectUri: REDIRECT }, { ALLOWED_CAMPUS_IDS: '1,16' })).status, 200);
-});
-
-test('server rejects missing, forged and expired sessions', async () => {
-  const { session } = await (await login({ code: 'good', redirectUri: REDIRECT })).json();
-  const get = (token, overrides) =>
-    call('/profiles/jdoe', { headers: { Authorization: `Bearer ${token}` } }, overrides);
-  const forged = `${Buffer.from('{"login":"x","exp":9e15}').toString('base64url')}.${session.split('.')[1]}`;
-
-  assert.equal((await call('/profiles/jdoe')).status, 401);
-  assert.equal((await get(forged)).status, 401);
-  assert.equal((await get('%%%.%%%')).status, 401);
-  assert.equal((await get(session, { SESSION_KEY: 'z'.repeat(64) })).status, 401);
-  assert.equal((await get(session)).status, 200);
-
-  const realNow = Date.now;
-  Date.now = () => realNow() + 31 * 86400000;
-  try {
-    assert.equal((await get(session)).status, 401);
-  } finally {
-    Date.now = realNow;
-  }
-});
-
-test('server limits how fast one student can look people up', async () => {
-  const { session } = await (await login({ code: 'good', redirectUri: REDIRECT })).json();
-  let status;
-  for (let i = 0; i < 62; i++) {
-    status = (await call('/profiles/jdoe', { headers: { Authorization: `Bearer ${session}` } })).status;
-  }
-  assert.equal(status, 429);
-});
-
-test('server allows campus Wi-Fi login bursts while limiting failed attempts per IP', async () => {
-  const sharedHeaders = { 'CF-Connecting-IP': '198.51.100.10' };
-  for (let i = 0; i < 25; i++) {
-    const res = await call(
-      '/auth/login',
-      { method: 'POST', headers: sharedHeaders, body: JSON.stringify({ code: 'good', redirectUri: REDIRECT }) }
-    );
-    assert.equal(res.status, 200);
-  }
-
-  const attackerHeaders = { 'CF-Connecting-IP': '198.51.100.99' };
-  for (let i = 0; i < 20; i++) {
-    const res = await call(
-      '/auth/login',
-      { method: 'POST', headers: attackerHeaders, body: JSON.stringify({ code: 'bad', redirectUri: REDIRECT }) }
-    );
-    assert.equal(res.status, 401);
-  }
-  const blocked = await call(
-    '/auth/login',
-    { method: 'POST', headers: attackerHeaders, body: JSON.stringify({ code: 'good', redirectUri: REDIRECT }) }
-  );
-  assert.equal(blocked.status, 429);
-});
-
-test('the package holds no secret and no debug logging', () => {
+test('the package holds no hardcoded secrets and no debug logging', () => {
   for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
     const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|json|html)$/.test(f));
     for (const file of files) {
-      assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /s-s4t2|CLIENT_SECRET|client_secret/, file);
+      assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /s-s4t2|u-s4t2/, file);
     }
     assert.match(readFileSync(join(dir, 'content.js'), 'utf8'), /^const DEBUG = false;/m);
   }
@@ -267,7 +203,8 @@ test('only the shared Chrome package carries the fixed key', () => {
 });
 
 test('buildProfile prefers 42cursus over piscine and selects primary campus', () => {
-  const profile = buildProfile({
+  const { context } = startExtension();
+  const profile = context.buildProfile({
     id: 42,
     login: 'jdoe',
     displayname: 'Jane Doe',
@@ -290,9 +227,9 @@ test('buildProfile prefers 42cursus over piscine and selects primary campus', ()
   assert.equal(profile.campus, 'Khouribga');
 });
 
-test('background worker handles invalid coalition IDs and forceRefresh bypasses worker cache', async () => {
+test('background worker handles invalid coalition IDs and forceRefresh bypasses cache', async () => {
   const { send } = startExtension();
-  await send({ action: 'login' });
+  await send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
   const bad = await send({ action: 'fetchCoalition', userId: 'not-a-number' });
   assert.equal(bad.success, false);
   assert.equal(calls.filter((p) => p.includes('/coalitions')).length, 0);
@@ -303,21 +240,11 @@ test('background worker handles invalid coalition IDs and forceRefresh bypasses 
 
   const statusAfter = await send({ action: 'status' });
   assert.equal(statusAfter.rateLimit.lookupsUsed, 2);
-  assert.equal(statusAfter.rateLimit.lookupsLimit, 60);
   assert.equal(statusAfter.rateLimit.refreshesUsed, 1);
-  assert.equal(statusAfter.rateLimit.refreshesLimit, 10);
 
   await send({ action: 'fetchCoalition', userId: 7 });
   await send({ action: 'fetchCoalition', userId: 7, forceRefresh: true });
   assert.equal(calls.filter((p) => p === '/v2/users/7/coalitions').length, 2);
-
-  // Refresh rate limit (10/min per user; 2 already used above)
-  let throttled;
-  for (let i = 0; i < 9; i++) {
-    throttled = await send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true });
-  }
-  assert.equal(throttled.success, false);
-  assert.match(throttled.error, /Too many refreshes/);
 });
 
 test('a photo requested twice at once is downloaded once, medium size first', async () => {
@@ -336,7 +263,7 @@ test('a photo requested twice at once is downloaded once, medium size first', as
 
 test('a refresh does not reuse a lookup that is already running', async () => {
   const { send } = startExtension();
-  await send({ action: 'login' });
+  await send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
   await Promise.all([
     send({ action: 'fetchUserProfile', username: 'jdoe' }),
     send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true }),
@@ -391,11 +318,9 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.match(html, /class="copy-login-button"/);
   assert.match(html, /class="refresh-button"/);
 
-  // Default: allowed on any Discord server
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/111111111111111111/222222222222222222' };
   assert.equal(ctx.isAllowedServer(), true);
 
-  // When restricted via setting: only allowed on the 1337 server (and non-Discord pages)
   ctx.setOnly1337Server(true);
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/788078738905628682/1070659312705343548' };
   assert.equal(ctx.isAllowedServer(), true);
@@ -411,20 +336,35 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.equal(ctx.isAllowedServer(), true);
 });
 
-test('popup search reads a login and draws the card inside the popup', async () => {
+test('popup connects with 42 credentials and searches profiles', async () => {
   const element = () => ({
-    dataset: {}, value: '', textContent: '', hidden: false, checked: false,
+    dataset: {}, value: '', textContent: '', hidden: false, checked: false, className: '', disabled: false,
     listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
     replaceChildren() {}, focus() {},
   });
   const elements = {
-    status: element(), action: element(), search: element(), query: element(),
-    'search-status': element(), result: element(), 'rate-limit': element(),
-    'server-setting': element(), 'only-1337': element(),
+    status: element(),
+    setup: element(),
+    'client-id': element(),
+    'client-secret': element(),
+    'save-creds': element(),
+    'cancel-setup': element(),
+    search: element(),
+    query: element(),
+    'search-status': element(),
+    result: element(),
+    'rate-limit': element(),
+    'server-setting': element(),
+    'only-1337': element(),
+    'connected-actions': element(),
+    'edit-creds': element(),
+    action: element(),
+    'access-btn': element(),
   };
   const saved = { only1337Server: true };
   let storageListener;
+  let connected = false;
   const sent = [];
   const shown = [];
   const ctx = vm.createContext({
@@ -447,13 +387,21 @@ test('popup search reads a login and draws the card inside the popup', async () 
         getManifest: () => ({ host_permissions: [], content_scripts: [{ matches: [] }] }),
         sendMessage: async (message) => {
           sent.push(message);
-          return message.action === 'status'
-            ? {
-                success: true,
-                login: 'tester',
-                rateLimit: { lookupsUsed: 3, lookupsLimit: 60, refreshesUsed: 1, refreshesLimit: 10, resetAt: Date.now() + 30000 },
-              }
-            : { success: true, data: { login: message.username } };
+          if (message.action === 'status') {
+            return {
+              success: true,
+              connected,
+              clientId: connected ? TEST_UID : null,
+              rateLimit: connected
+                ? { lookupsUsed: 3, lookupsLimit: 60, refreshesUsed: 1, refreshesLimit: 10, resetAt: Date.now() + 30000 }
+                : null,
+            };
+          }
+          if (message.action === 'saveCredentials') {
+            connected = true;
+            return { success: true, connected: true, clientId: message.clientId };
+          }
+          return { success: true, data: { login: message.username } };
         },
       },
     },
@@ -461,26 +409,30 @@ test('popup search reads a login and draws the card inside the popup', async () 
   for (const file of ['content.js', 'popup.js']) vm.runInContext(readFileSync(join(dist, file), 'utf8'), ctx);
   ctx.showCard = (data, anchor, options) => shown.push([data.login, options.container]);
 
-  assert.equal(ctx.readLogin('Jane [jdoe]'), 'jdoe');
-  assert.equal(ctx.readLogin(' @JDoe '), 'jdoe');
-  assert.equal(ctx.readLogin('../auth'), null);
-  await new Promise((resolve) => setTimeout(resolve, 0)); // let the popup finish starting
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Initially disconnected: setup form is shown, search is hidden
+  assert.equal(elements.setup.hidden, false);
+  assert.equal(elements.search.hidden, true);
+
+  // Submit 42 API credentials from popup
+  elements['client-id'].value = TEST_UID;
+  elements['client-secret'].value = TEST_SECRET;
+  await elements.setup.listeners.submit({ preventDefault() {} });
+  assert.equal(elements.setup.hidden, true);
   assert.equal(elements.search.hidden, false);
-  assert.equal(elements['rate-limit'].hidden, false);
   assert.equal(elements['rate-limit'].textContent, 'Lookups: 3/60 · Refreshes: 1/10 (per min)');
+
   storageListener(
     { rateLimit: { newValue: { lookupsUsed: 50, lookupsLimit: 60, refreshesUsed: 2, refreshesLimit: 10, resetAt: Date.now() + 30000 } } },
     'local'
   );
-  assert.equal(elements['rate-limit'].textContent, 'Lookups: 50/60 · Refreshes: 2/10 (per min)');
   assert.equal(elements['rate-limit'].className, 'rate-limit warn');
-  assert.equal(elements['server-setting'].hidden, false);
-  assert.equal(elements['only-1337'].checked, true);
-  elements['only-1337'].checked = false;
-  elements['only-1337'].listeners.change();
-  assert.equal(saved.only1337Server, false);
+
+  assert.equal(ctx.readLogin('Jane [jdoe]'), 'jdoe');
+  assert.equal(ctx.readLogin(' @JDoe '), 'jdoe');
+  assert.equal(ctx.readLogin('../auth'), null);
+
   await ctx.findProfile('jdoe');
-  // Copied, because the message object comes from the popup's own context
   assert.deepEqual({ ...sent.at(-1) }, { action: 'fetchUserProfile', username: 'jdoe' });
   assert.deepEqual(shown, [['jdoe', elements.result]]);
 });

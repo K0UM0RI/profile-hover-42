@@ -8,7 +8,22 @@
 </head>
 <body>
   <h1>1337 Discord Profile Hover</h1>
-  <p id="status" role="status">Checking your login</p>
+  <p id="status" role="status">Checking connection…</p>
+
+  <form id="setup" hidden>
+    <p class="setup-help">
+      Create an app on
+      <a href="https://profile.intra.42.fr/oauth/applications/new" target="_blank" rel="noopener noreferrer">42 Intra API</a>
+      (any Redirect URI like <code>http://localhost</code> works), then paste your keys below. Stored locally in your browser only.
+    </p>
+    <input id="client-id" type="text" placeholder="Client ID / UID (u-...)" aria-label="42 Client ID" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <input id="client-secret" type="password" placeholder="Client Secret (s-...)" aria-label="42 Client Secret" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <div class="button-row">
+      <button id="save-creds" type="submit">Connect to 42 API</button>
+      <button id="cancel-setup" type="button" class="secondary" hidden>Cancel</button>
+    </div>
+  </form>
+
   <form id="search" hidden>
     <input id="query" type="text" placeholder="42 login" aria-label="42 login" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40">
     <button type="submit">Search</button>
@@ -20,8 +35,12 @@
     <input id="only-1337" type="checkbox">
     <span>Only show cards on the 1337 Discord server</span>
   </label>
-  <button id="action" type="button" hidden></button>
-  <p class="note">Unofficial. Not made or endorsed by 42.</p>
+  <div id="connected-actions" class="button-row" hidden>
+    <button id="edit-creds" type="button" class="secondary">Update API key</button>
+    <button id="action" type="button" class="secondary">Disconnect</button>
+  </div>
+  <button id="access-btn" type="button" hidden>Allow access</button>
+  <p class="note">Unofficial. Direct 42 API — no external server required.</p>
   <script src="content.js"></script>
   <script src="popup.js"></script>
 </body>

@@ -28,4 +28,4 @@ jobs:
         run: node --test store/test/*.test.mjs
 
       - name: Verify extension package build
-        run: node store/build.mjs --api https://example.workers.dev --client-id u-ci-check
+        run: node store/build.mjs
