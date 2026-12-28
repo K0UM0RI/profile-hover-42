@@ -60,7 +60,7 @@ const call = (path, init, overrides) =>
 const login = (body, overrides) =>
   call('/auth/login', { method: 'POST', body: JSON.stringify(body) }, overrides);
 
-function startExtension({ tamperState = false, firefox = false } = {}) {
+function startExtension({ tamperState = false, firefox = false, loadImage } = {}) {
   const saved = {};
   let listener;
   const chrome = {
@@ -82,7 +82,10 @@ function startExtension({ tamperState = false, firefox = false } = {}) {
   };
   const context = vm.createContext({
     chrome, URL, URLSearchParams, crypto, btoa, console,
-    fetch: (url, init) => worker.fetch(new Request(url, init), env),
+    fetch: (url, init) =>
+      loadImage && url.startsWith('https://cdn.intra.42.fr/')
+        ? loadImage(url)
+        : worker.fetch(new Request(url, init), env),
   });
   context.self = context;
   const dir = firefox ? `${dist}-firefox` : dist;
@@ -317,6 +320,30 @@ test('background worker handles invalid coalition IDs and forceRefresh bypasses 
   assert.match(throttled.error, /Too many refreshes/);
 });
 
+test('a photo requested twice at once is downloaded once, medium size first', async () => {
+  const downloads = [];
+  const { send } = startExtension({
+    loadImage: async (url) => {
+      downloads.push(url.split('/').pop());
+      return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/jpeg' } });
+    },
+  });
+  const urls = ['large', 'medium'].map((size) => `https://cdn.intra.42.fr/users/x/${size}_jdoe.jpg`);
+  const results = await Promise.all([1, 2].map(() => send({ action: 'fetchAvatar', urls })));
+  assert.ok(results.every((result) => result.success));
+  assert.deepEqual(downloads, ['medium_jdoe.jpg']);
+});
+
+test('a refresh does not reuse a lookup that is already running', async () => {
+  const { send } = startExtension();
+  await send({ action: 'login' });
+  await Promise.all([
+    send({ action: 'fetchUserProfile', username: 'jdoe' }),
+    send({ action: 'fetchUserProfile', username: 'jdoe', forceRefresh: true }),
+  ]);
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
+});
+
 test('content.js login extraction ignores uppercase tags and UI headings, and blocks unsafe URLs', () => {
   const noop = () => {};
   const ctx = vm.createContext({
@@ -340,6 +367,8 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   assert.equal(ctx.extract42Login('John Doe'), null);
   assert.equal(ctx.extract42Login('@jdoe'), 'jdoe');
   assert.equal(ctx.extract42Login('se7tlilServer Tag'), 'se7tlil');
+  assert.equal(ctx.extract42Login('jdoe | Jane'), 'jdoe');
+  assert.equal(ctx.extract42Login('hey are you coming today'), null);
   assert.equal(ctx.safeHref('javascript:alert(1)'), '#');
   assert.equal(ctx.safeHref('https://profile.intra.42.fr/users/jdoe'), 'https://profile.intra.42.fr/users/jdoe');
 
