@@ -118,11 +118,11 @@ function extract42Login(discordName) {
     .map((w) => w.replace(/^@/, ''))
     .filter(Boolean);
 
-  for (const word of words) {
-    if (isValid42Login(word)) {
-      debugLog(`Found valid login in words: ${word}`);
-      return word;
-    }
+  // Several candidates means a sentence, not a login next to a name
+  const matches = words.filter(isValid42Login);
+  if (matches.length === 1) {
+    debugLog(`Found valid login in words: ${matches[0]}`);
+    return matches[0];
   }
 
   debugLog(`No valid 42 login found in Discord name: ${discordName}`);
@@ -133,7 +133,8 @@ function extract42Login(discordName) {
 const DISCORD_USERNAME_SELECTORS = [
   '[class*="username"]',
   '[class*="nickname"]',
-  '[class*="mention"]',
+  // Discord marks whole messages that ping you with a "mentioned" class
+  '[class*="mention"]:not([class*="mentioned"])',
   'h1[data-text-variant*="heading"]',
   'h2[data-text-variant*="heading"]',
   'span[data-text-variant*="heading"]',
@@ -149,6 +150,9 @@ const DISCORD_PROFILE_CARD_SELECTORS = [
   '[class*="profilePanel"]',
   '[aria-label*="User Profile"]',
 ];
+
+// One combined selector, so each node Discord adds is searched once
+const DISCORD_PROFILE_CARD_SELECTOR = DISCORD_PROFILE_CARD_SELECTORS.join(', ');
 
 function findActiveDiscordPopout() {
   for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
@@ -201,20 +205,9 @@ const profileCardObserver = new MutationObserver((mutations) => {
       // Check added nodes for profile cards
       for (const node of mutation.addedNodes) {
         if (node.nodeType === Node.ELEMENT_NODE) {
-          // Try all our selectors to find Discord profile cards
-          let profileCard = null;
-          for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
-            if (node.matches && node.matches(selector)) {
-              profileCard = node;
-              break;
-            } else if (node.querySelector) {
-              const foundCard = node.querySelector(selector);
-              if (foundCard) {
-                profileCard = foundCard;
-                break;
-              }
-            }
-          }
+          const profileCard = node.matches(DISCORD_PROFILE_CARD_SELECTOR)
+            ? node
+            : node.querySelector(DISCORD_PROFILE_CARD_SELECTOR);
 
           if (profileCard) {
             debugLog('Discord profile card detected via observer!');
@@ -254,12 +247,13 @@ const profileCardObserver = new MutationObserver((mutations) => {
               const t = el.textContent?.trim();
               if (t) candidates.push(t);
             });
-            // Last resort: first ~200 chars of the card
-            const cardText = (profileCard.innerText || '').trim();
-            if (cardText) candidates.push(cardText.slice(0, 200));
 
-            // A [login] anywhere beats the Discord handle, which is often shorter
-            let username = candidates.map(findBracketLogin).find(Boolean) || null;
+            // A [login] anywhere beats the Discord handle, which is often shorter.
+            // The card's own text is searched for [login] only: a bio is full of
+            // lowercase words that look like logins.
+            let username =
+              candidates.map(findBracketLogin).find(Boolean) ||
+              findBracketLogin((profileCard.textContent || '').slice(0, 200));
             let anchorEl = usernameElement || profileCard;
             for (const candidate of candidates) {
               if (username) break;
@@ -282,32 +276,13 @@ const profileCardObserver = new MutationObserver((mutations) => {
     }
     
     // Check for removed nodes (Discord profile card disappearing)
-    if (mutation.type === 'childList' && mutation.removedNodes.length > 0) {
+    if (cardVisible && mutation.removedNodes.length > 0) {
       for (const node of mutation.removedNodes) {
         if (node.nodeType === Node.ELEMENT_NODE) {
-          // Check if the removed node is a Discord profile card
-          let isDiscordCard = false;
-          
-          if (node.matches) {
-            // Check if the node itself matches any of our selectors
-            for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
-              if (node.matches(selector)) {
-                isDiscordCard = true;
-                break;
-              }
-            }
-          }
-          
-          // Also check if the node contains any profile card elements
-          if (!isDiscordCard && node.querySelector) {
-            for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
-              if (node.querySelector(selector)) {
-                isDiscordCard = true;
-                break;
-              }
-            }
-          }
-          
+          const isDiscordCard =
+            node.matches(DISCORD_PROFILE_CARD_SELECTOR) ||
+            Boolean(node.querySelector(DISCORD_PROFILE_CARD_SELECTOR));
+
           // If a Discord profile card was removed and our card is visible, remove ours too
           if (isDiscordCard && cardVisible && !isPointerOnCard() && !document.querySelector('.tooltip-42[data-hover]')) {
             debugLog('Discord profile card removed, removing 42 profile card');
@@ -861,15 +836,8 @@ function startVisibilityChecker() {
   // Set up new checker
   visibilityCheckerId = setInterval(() => {
     if (cardVisible) {
-      // Check if any Discord profile card is visible
-      let discordCardVisible = false;
-      for (const selector of DISCORD_PROFILE_CARD_SELECTORS) {
-        if (document.querySelector(selector)) {
-          discordCardVisible = true;
-          break;
-        }
-      }
-      
+      const discordCardVisible = Boolean(document.querySelector(DISCORD_PROFILE_CARD_SELECTOR));
+
       // If Discord card is gone but ours is still visible, remove ours
       if (!discordCardVisible && !isPointerOnCard()) {
         debugLog('Periodic check: Discord card gone, removing our card');
@@ -897,7 +865,7 @@ const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
 const PROFILE_CACHE_MAX = 200;
 const FAILED_LOOKUP_TTL_MS = 60000;
 const HOVER_NAME_SELECTOR =
-  '[class*="username"], [class*="nickname"], [class*="mention"]';
+  '[class*="username"], [class*="nickname"], [class*="mention"]:not([class*="mentioned"])';
 
 const failedLookups = new Map();
 const hoverProfiles = new Map();
