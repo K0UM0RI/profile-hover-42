@@ -15,6 +15,7 @@ const profiles = new Map();
 const coalitions = new Map();
 const avatars = new Map();
 const pending = new Map();
+const pendingAvatars = new Map();
 
 class LoginRequired extends Error {
   constructor() {
@@ -30,6 +31,7 @@ async function logOut() {
   coalitions.clear();
   avatars.clear();
   pending.clear();
+  pendingAvatars.clear();
   await chrome.storage.local.remove(['session', 'login', 'rateLimit']);
 }
 
@@ -176,10 +178,10 @@ function cacheSet(store, key, value, maxEntries, ttlMs = 0) {
 }
 
 // Keeps one in-flight request per key and caches successful results with a TTL
-function once(store, key, load, { max = PROFILE_CACHE_MAX, ttlMs = CACHE_TTL_MS } = {}) {
+function once(store, key, load, { max = PROFILE_CACHE_MAX, ttlMs = CACHE_TTL_MS, fresh = false } = {}) {
   const hit = cacheGet(store, key);
   if (hit !== undefined) return Promise.resolve(hit);
-  const pendingKey = `${store === coalitions ? 'c' : 'p'}:${key}`;
+  const pendingKey = `${store === coalitions ? 'c' : 'p'}${fresh ? ':fresh' : ''}:${key}`;
   if (!pending.has(pendingKey)) {
     const request = load()
       .then((value) => {
@@ -211,11 +213,26 @@ async function fetchImageAsDataUrl(url) {
   }
 }
 
+// The prefetch and the card ask for the same photo at almost the same time
+function loadImage(url) {
+  if (!pendingAvatars.has(url)) {
+    const request = fetchImageAsDataUrl(url).finally(() => pendingAvatars.delete(url));
+    pendingAvatars.set(url, request);
+  }
+  return pendingAvatars.get(url);
+}
+
+// The medium photo already fills the card, so the large one is only a fallback
+const mediumFirst = (urls) => {
+  const isMedium = (url) => /\/medium_[^/]*$/.test(url);
+  return [...urls.filter(isMedium), ...urls.filter((url) => !isMedium(url))];
+};
+
 async function fetchAvatar(urls) {
-  for (const url of urls) {
+  for (const url of mediumFirst(urls)) {
     const cached = cacheGet(avatars, url);
     if (cached) return cached;
-    const dataUrl = await fetchImageAsDataUrl(url);
+    const dataUrl = await loadImage(url);
     if (dataUrl) {
       cacheSet(avatars, url, dataUrl, AVATAR_CACHE_MAX);
       return dataUrl;
@@ -248,7 +265,8 @@ const handlers = {
     if (forceRefresh) profiles.delete(login);
     const query = forceRefresh ? '?refresh=1' : '';
     const data = await once(profiles, login, () =>
-      serverGet(`/profiles/${encodeURIComponent(login)}${query}`)
+      serverGet(`/profiles/${encodeURIComponent(login)}${query}`),
+      { fresh: forceRefresh }
     );
     if (Array.isArray(data?.possible_image_urls) && data.possible_image_urls.length) {
       fetchAvatar(data.possible_image_urls).catch(() => {});
@@ -261,7 +279,9 @@ const handlers = {
     if (!Number.isInteger(id) || id <= 0) return { success: false, coalition: null };
     if (forceRefresh) coalitions.delete(id);
     const query = forceRefresh ? '?refresh=1' : '';
-    const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}${query}`));
+    const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}${query}`), {
+      fresh: forceRefresh,
+    });
     return { success: Boolean(coalition), coalition };
   },
   async fetchAvatar({ urls }) {
