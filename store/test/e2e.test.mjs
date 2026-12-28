@@ -378,6 +378,7 @@ test('popup connects with 42 credentials and searches profiles', async () => {
         local: {
           get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, saved[k]])),
           set: async (values) => Object.assign(saved, values),
+          remove: async (keys) => [keys].flat().forEach((k) => delete saved[k]),
         },
         onChanged: {
           addListener: (fn) => (storageListener = fn),
@@ -414,10 +415,15 @@ test('popup connects with 42 credentials and searches profiles', async () => {
   assert.equal(elements.setup.hidden, false);
   assert.equal(elements.search.hidden, true);
 
-  // Submit 42 API credentials from popup
+  // Typing into Client ID saves a draft so closing the popup to copy the secret doesn't lose it
   elements['client-id'].value = TEST_UID;
+  await elements['client-id'].listeners.input();
+  assert.equal(saved.setupDraft.clientId, TEST_UID);
+
+  // Submit 42 API credentials from popup (and draft is cleared on success)
   elements['client-secret'].value = TEST_SECRET;
   await elements.setup.listeners.submit({ preventDefault() {} });
+  assert.equal(saved.setupDraft, undefined);
   assert.equal(elements.setup.hidden, true);
   assert.equal(elements.search.hidden, false);
   assert.equal(elements['rate-limit'].textContent, 'Lookups: 3/60 · Refreshes: 1/10 (per min)');
