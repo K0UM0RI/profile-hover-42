@@ -39,7 +39,30 @@ function renderRateLimit(stats) {
   rateLimitEl.hidden = false;
 }
 
-function showSetup({ error = null, allowCancel = false } = {}) {
+async function saveDraft() {
+  if (!chrome.storage?.local?.set) return;
+  await chrome.storage.local.set({
+    setupDraft: {
+      clientId: clientIdInput?.value || '',
+      clientSecret: clientSecretInput?.value || '',
+    },
+  });
+}
+
+async function clearDraft() {
+  if (!chrome.storage?.local?.remove) return;
+  await chrome.storage.local.remove('setupDraft');
+}
+
+async function restoreDraft() {
+  if (!chrome.storage?.local?.get) return;
+  const { setupDraft } = await chrome.storage.local.get('setupDraft');
+  if (!setupDraft) return;
+  if (clientIdInput && setupDraft.clientId) clientIdInput.value = setupDraft.clientId;
+  if (clientSecretInput && setupDraft.clientSecret) clientSecretInput.value = setupDraft.clientSecret;
+}
+
+function showSetup({ error = null, allowCancel = false, clearSecret = false } = {}) {
   status.textContent = error || 'Enter your 42 API credentials to connect directly.';
   status.className = error ? 'error' : '';
   if (accessBtn) accessBtn.hidden = true;
@@ -48,7 +71,7 @@ function showSetup({ error = null, allowCancel = false } = {}) {
   if (clientIdInput && savedClientId && !clientIdInput.value) {
     clientIdInput.value = savedClientId;
   }
-  if (clientSecretInput) clientSecretInput.value = '';
+  if (clearSecret && clientSecretInput) clientSecretInput.value = '';
   if (saveCredsBtn) saveCredsBtn.disabled = false;
   search.hidden = true;
   if (connectedActions) connectedActions.hidden = true;
@@ -125,6 +148,9 @@ async function send(message) {
   }
 }
 
+if (clientIdInput) clientIdInput.addEventListener('input', () => saveDraft());
+if (clientSecretInput) clientSecretInput.addEventListener('input', () => saveDraft());
+
 if (setupForm) {
   setupForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -137,6 +163,8 @@ if (setupForm) {
       clientSecret: clientSecretInput?.value || '',
     });
     if (response?.success) {
+      await clearDraft();
+      if (clientSecretInput) clientSecretInput.value = '';
       const current = await send('status');
       showConnected(response.clientId || current?.clientId, current?.rateLimit || null);
     } else {
@@ -147,17 +175,19 @@ if (setupForm) {
 
 if (cancelSetupBtn) {
   cancelSetupBtn.addEventListener('click', async () => {
+    await clearDraft();
     const current = await send('status');
     if (current?.connected) {
       showConnected(current.clientId, current.rateLimit);
     } else {
-      showSetup();
+      showSetup({ clearSecret: true });
     }
   });
 }
 
 if (editCredsBtn) {
-  editCredsBtn.addEventListener('click', () => {
+  editCredsBtn.addEventListener('click', async () => {
+    await restoreDraft();
     showSetup({ allowCancel: true });
   });
 }
@@ -167,10 +197,11 @@ if (disconnectBtn) {
     disconnectBtn.disabled = true;
     const response = await send('logout');
     if (response?.success) {
+      await clearDraft();
       isConnected = false;
       savedClientId = '';
       if (clientIdInput) clientIdInput.value = '';
-      showSetup();
+      showSetup({ clearSecret: true });
     } else {
       disconnectBtn.disabled = false;
       status.textContent = response?.error || 'Could not disconnect';
@@ -233,6 +264,7 @@ async function start() {
     showConnected(res.clientId, res.rateLimit);
   } else {
     isConnected = false;
+    await restoreDraft();
     showSetup({ error: res?.success === false ? res.error : null });
   }
 }
