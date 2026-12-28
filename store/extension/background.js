@@ -1,15 +1,17 @@
-// Store version of the service worker. It holds no secret: login and profile
-// lookups go through the server in config.js.
-// Chrome runs this as a service worker. Firefox lists config.js in the manifest.
-if (typeof importScripts === 'function') importScripts('config.js');
+// Self-contained service worker for "1337 Discord Profile Hover".
+// Talks directly to https://api.intra.42.fr using the student's own 42 API
+// credentials stored locally in chrome.storage.local — no external or local
+// proxy server required.
 
-const { API_BASE, CLIENT_ID } = self.CONFIG;
+const API = 'https://api.intra.42.fr';
+const API_TIMEOUT_MS = 10000;
+const API_MIN_INTERVAL_MS = 520;
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const SERVER_TIMEOUT_MS = 12000;
 const PROFILE_CACHE_MAX = 200;
 const AVATAR_CACHE_MAX = 100;
 const DEFAULT_LOOKUPS_LIMIT = 60;
 const DEFAULT_REFRESHES_LIMIT = 10;
+const LOGIN_PATTERN = /^[a-z][a-z0-9_-]{1,19}$/;
 
 const profiles = new Map();
 const coalitions = new Map();
@@ -17,22 +19,41 @@ const avatars = new Map();
 const pending = new Map();
 const pendingAvatars = new Map();
 
-class LoginRequired extends Error {
-  constructor() {
-    super('Click the extension icon and log in with 42');
+let appToken = null;
+let appTokenPending = null;
+let apiQueue = Promise.resolve();
+let lastApiCallAt = 0;
+
+class SetupRequired extends Error {
+  constructor(message = 'Click the extension icon and enter your 42 API credentials') {
+    super(message);
     this.code = 'login_required';
   }
 }
 
-const getSession = async () => (await chrome.storage.local.get('session')).session || null;
+class ApiError extends Error {
+  constructor(message, { status = 0, code = undefined } = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
 
-async function logOut() {
+async function getCredentials() {
+  const { credentials } = await chrome.storage.local.get('credentials');
+  if (!credentials?.clientId || !credentials?.clientSecret) return null;
+  return credentials;
+}
+
+async function disconnect() {
   profiles.clear();
   coalitions.clear();
   avatars.clear();
   pending.clear();
   pendingAvatars.clear();
-  await chrome.storage.local.remove(['session', 'login', 'rateLimit']);
+  appToken = null;
+  appTokenPending = null;
+  await chrome.storage.local.remove(['credentials', 'appToken', 'rateLimit']);
 }
 
 function normalizeRateLimit(saved) {
@@ -56,107 +77,201 @@ function normalizeRateLimit(saved) {
   };
 }
 
-async function recordRateLimit(response, { isRefresh = false } = {}) {
+async function recordUsage({ isRefresh = false } = {}) {
   const current = normalizeRateLimit((await chrome.storage.local.get('rateLimit')).rateLimit);
-  const limit = Number(response.headers?.get?.('X-RateLimit-Limit'));
-  const remaining = Number(response.headers?.get?.('X-RateLimit-Remaining'));
-  const resetSec = Number(response.headers?.get?.('X-RateLimit-Reset'));
-  const refLimit = Number(response.headers?.get?.('X-RefreshLimit-Limit'));
-  const refRemaining = Number(response.headers?.get?.('X-RefreshLimit-Remaining'));
-
-  const next =
-    Number.isFinite(limit) && limit > 0 && Number.isFinite(remaining)
-      ? {
-          lookupsUsed: Math.max(0, limit - remaining),
-          lookupsLimit: limit,
-          refreshesUsed:
-            Number.isFinite(refLimit) && refLimit > 0 && Number.isFinite(refRemaining)
-              ? Math.max(0, refLimit - refRemaining)
-              : current.refreshesUsed + (isRefresh ? 1 : 0),
-          refreshesLimit: Number.isFinite(refLimit) && refLimit > 0 ? refLimit : current.refreshesLimit,
-          resetAt: Number.isFinite(resetSec) && resetSec > 0 ? resetSec * 1000 : current.resetAt,
-        }
-      : {
-          ...current,
-          lookupsUsed: current.lookupsUsed + 1,
-          refreshesUsed: current.refreshesUsed + (isRefresh ? 1 : 0),
-        };
-
+  const next = {
+    ...current,
+    lookupsUsed: current.lookupsUsed + 1,
+    refreshesUsed: current.refreshesUsed + (isRefresh ? 1 : 0),
+  };
   await chrome.storage.local.set({ rateLimit: next });
 }
 
-function serverFetch(url, options = {}) {
+function fetchWithTimeout(url, options = {}, timeoutMs = API_TIMEOUT_MS) {
   const init = { ...options };
   if (!init.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-    init.signal = AbortSignal.timeout(SERVER_TIMEOUT_MS);
+    init.signal = AbortSignal.timeout(timeoutMs);
   }
   return fetch(url, init).catch((error) => {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      const err = new Error('Profile server timed out, try again');
-      err.code = 'timeout';
-      throw err;
+      throw new ApiError('42 took too long to respond, try again', { status: 504, code: 'timeout' });
     }
-    const err = new Error('Could not reach profile server (check that the local server is running)');
-    err.code = 'server_unreachable';
-    throw err;
+    throw new ApiError('Could not reach 42 API', { status: 502, code: 'upstream_unreachable' });
   });
 }
 
-async function readJson(response) {
+function pace42Api() {
+  const configured = self?.TEST_API_MIN_INTERVAL_MS;
+  const minInterval =
+    configured !== undefined && Number.isFinite(Number(configured))
+      ? Math.max(0, Number(configured))
+      : API_MIN_INTERVAL_MS;
+  if (minInterval <= 0) return Promise.resolve();
+
+  const wait = apiQueue.then(async () => {
+    const remaining = lastApiCallAt + minInterval - Date.now();
+    if (remaining > 0) {
+      await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+    lastApiCallAt = Date.now();
+  });
+  apiQueue = wait.catch(() => {});
+  return wait;
+}
+
+async function requestClientToken(clientId, clientSecret) {
+  const response = await fetchWithTimeout(`${API}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: clientId,
+      client_secret: clientSecret,
+    }),
+  });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const err = new Error(data.error || `Server error ${response.status}`);
-    err.status = response.status;
-    err.code =
-      data.code ||
-      (response.status === 404 ? 'not_found' : response.status === 429 ? 'rate_limited' : undefined);
-    throw err;
+  if (!response.ok || !data.access_token) {
+    if (response.status === 401 || response.status === 403 || data.error === 'invalid_client') {
+      throw new SetupRequired('Invalid or expired 42 API credentials — update them in the extension popup');
+    }
+    throw new ApiError(data.error_description || data.error || `42 auth failed (${response.status})`, {
+      status: response.status,
+      code: 'auth_failed',
+    });
   }
-  return data;
+  const ttlSeconds = Number(data.expires_in) || 3600;
+  return { value: data.access_token, expiresAt: Date.now() + ttlSeconds * 1000 };
 }
 
-async function logIn() {
-  const redirectUri = chrome.identity.getRedirectURL();
-  const state = crypto.randomUUID();
-  const authUrl = new URL('https://api.intra.42.fr/oauth/authorize');
-  authUrl.search = new URLSearchParams({
-    client_id: CLIENT_ID,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    scope: 'public',
-    state,
-  });
-
-  const result = await chrome.identity.launchWebAuthFlow({ url: authUrl.href, interactive: true });
-  if (!result) throw new Error('Login was cancelled');
-  const params = new URL(result).searchParams;
-  if (params.get('state') !== state || !params.get('code')) {
-    throw new Error('Login was not completed');
+async function getAppToken() {
+  if (appToken && appToken.expiresAt > Date.now() + 30000) return appToken.value;
+  const saved = (await chrome.storage.local.get('appToken')).appToken;
+  if (saved && saved.expiresAt > Date.now() + 30000) {
+    appToken = saved;
+    return appToken.value;
   }
+  const creds = await getCredentials();
+  if (!creds) throw new SetupRequired();
 
-  const { session, login } = await readJson(
-    await serverFetch(`${API_BASE}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: params.get('code'), redirectUri }),
-    })
+  if (!appTokenPending) {
+    appTokenPending = requestClientToken(creds.clientId, creds.clientSecret)
+      .then(async (token) => {
+        appToken = token;
+        await chrome.storage.local.set({ appToken: token });
+        return token.value;
+      })
+      .finally(() => {
+        appTokenPending = null;
+      });
+  }
+  return appTokenPending;
+}
+
+async function apiGet(path, { isRefresh = false, retries = 2, attempt = 0 } = {}) {
+  await pace42Api();
+  const token = await getAppToken();
+  const response = await fetchWithTimeout(`${API}/v2${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.ok) {
+    await recordUsage({ isRefresh });
+    return response.json();
+  }
+  const retryable =
+    response.status === 401 ||
+    response.status === 429 ||
+    response.status === 502 ||
+    response.status === 503 ||
+    response.status === 504;
+  if (retries > 0 && retryable) {
+    if (response.status === 401) {
+      appToken = null;
+      await chrome.storage.local.remove('appToken');
+    } else {
+      const retryAfter = Number(response.headers?.get?.('Retry-After'));
+      const baseDelay = response.status === 429 ? 1100 * (attempt + 1) : 500 * (attempt + 1);
+      const delayMs =
+        Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : baseDelay;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    return apiGet(path, { isRefresh, retries: retries - 1, attempt: attempt + 1 });
+  }
+  if (response.status === 404) {
+    throw new ApiError('No 42 profile with this login', { status: 404, code: 'not_found' });
+  }
+  if (response.status === 429) {
+    throw new ApiError('42 is busy, try again shortly', { status: 429, code: 'rate_limited' });
+  }
+  throw new ApiError(`42 answered with ${response.status}`, { status: response.status, code: 'upstream_error' });
+}
+
+function pickCursus(cursusUsers = []) {
+  return (
+    cursusUsers.find((c) => c.cursus_id === 21 || c.cursus?.slug === '42cursus') ||
+    cursusUsers.find(
+      (c) => /42/i.test(c.cursus?.name || '') && !/piscine/i.test(c.cursus?.name || '')
+    ) ||
+    cursusUsers.find((c) => /42/i.test(c.cursus?.name || '')) ||
+    cursusUsers[cursusUsers.length - 1] ||
+    {}
   );
-  await chrome.storage.local.set({ session, login });
-  return login;
 }
 
-async function serverGet(path) {
-  const session = await getSession();
-  if (!session) throw new LoginRequired();
-  const response = await serverFetch(`${API_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${session}` },
-  });
-  if (response.status === 401) {
-    await logOut();
-    throw new LoginRequired();
+function pickCampus(user) {
+  const campuses = user.campus || [];
+  const primary = (user.campus_users || []).find((cu) => cu.is_primary);
+  if (primary) {
+    const match = campuses.find((c) => c.id === primary.campus_id);
+    if (match?.name) return match.name;
   }
-  await recordRateLimit(response, { isRefresh: path.includes('refresh=1') });
-  return readJson(response);
+  return campuses[campuses.length - 1]?.name || 'Unknown';
+}
+
+function buildProfile(user) {
+  const cursus = pickCursus(user.cursus_users);
+  const versions = user.image?.versions || {};
+  const projects = (user.projects_users || []).filter(
+    (p) => !cursus.cursus_id || (p.cursus_ids || []).includes(cursus.cursus_id)
+  );
+  const toProject = (p) => ({
+    name: p.project?.name || 'Project',
+    mark: p.final_mark,
+    validated: p['validated?'] === true,
+  });
+  const finished = projects
+    .filter((p) => p.status === 'finished')
+    .sort((a, b) => String(b.marked_at || '').localeCompare(String(a.marked_at || '')));
+
+  return {
+    id: user.id,
+    login: user.login,
+    display_name: user.displayname || user.login,
+    email: user.email,
+    possible_image_urls: [versions.medium, versions.large, user.image?.link, versions.small].filter(Boolean),
+    level: cursus.level || 0,
+    cursus_name: cursus.cursus?.name || '42 Cursus',
+    grade: cursus.grade || null,
+    blackholed_at: cursus.blackholed_at || null,
+    skills: [...(cursus.skills || [])]
+      .sort((a, b) => b.level - a.level)
+      .slice(0, 3)
+      .map((skill) => ({ name: skill.name, level: skill.level })),
+    current_projects: projects
+      .filter((p) => p.status !== 'finished' && p.status !== 'parent')
+      .slice(0, 4)
+      .map(toProject),
+    recent_projects: finished.slice(0, 4).map(toProject),
+    validated_count: finished.filter((p) => p['validated?'] === true).length,
+    campus: pickCampus(user),
+    wallet: user.wallet || 0,
+    correction_point: user.correction_point || 0,
+    location: user.location || null,
+    pool_month: user.pool_month || null,
+    pool_year: user.pool_year || null,
+    alumni: Boolean(user['alumni?']),
+    staff: Boolean(user['staff?']),
+    intra_url: `https://profile.intra.42.fr/users/${encodeURIComponent(user.login)}`,
+  };
 }
 
 function cacheGet(store, key) {
@@ -243,29 +358,49 @@ async function fetchAvatar(urls) {
 
 const handlers = {
   async status() {
-    const { session, login, rateLimit } = await chrome.storage.local.get(['session', 'login', 'rateLimit']);
+    const { credentials, rateLimit } = await chrome.storage.local.get(['credentials', 'rateLimit']);
+    const connected = Boolean(credentials?.clientId && credentials?.clientSecret);
     return {
       success: true,
-      login: session ? login : null,
-      rateLimit: session ? normalizeRateLimit(rateLimit) : null,
+      connected,
+      clientId: connected ? credentials.clientId : null,
+      rateLimit: connected ? normalizeRateLimit(rateLimit) : null,
     };
   },
-  async login() {
-    return { success: true, login: await logIn() };
+  async saveCredentials({ clientId, clientSecret }) {
+    const id = String(clientId || '').trim();
+    const secret = String(clientSecret || '').trim();
+    if (!/^u-[a-z0-9-]+$/i.test(id)) {
+      throw new ApiError('Client ID (UID) must start with u-', { code: 'invalid_input' });
+    }
+    if (!/^s-[a-z0-9-]+$/i.test(secret)) {
+      throw new ApiError('Client Secret must start with s-', { code: 'invalid_input' });
+    }
+    const token = await requestClientToken(id, secret);
+    profiles.clear();
+    coalitions.clear();
+    pending.clear();
+    appToken = token;
+    appTokenPending = null;
+    await chrome.storage.local.set({
+      credentials: { clientId: id, clientSecret: secret },
+      appToken: token,
+    });
+    return { success: true, connected: true, clientId: id };
   },
   async logout() {
-    await logOut();
+    await disconnect();
     return { success: true };
   },
   async fetchUserProfile({ username, forceRefresh = false }) {
-    // Checked first, so cached profiles are not shown after logging out
-    if (!(await getSession())) throw new LoginRequired();
+    if (!(await getCredentials())) throw new SetupRequired();
     const login = String(username || '').trim().toLowerCase();
-    if (!login) throw new Error('Invalid login');
+    if (!LOGIN_PATTERN.test(login)) throw new ApiError('Invalid login', { status: 400 });
     if (forceRefresh) profiles.delete(login);
-    const query = forceRefresh ? '?refresh=1' : '';
-    const data = await once(profiles, login, () =>
-      serverGet(`/profiles/${encodeURIComponent(login)}${query}`),
+    const data = await once(
+      profiles,
+      login,
+      async () => buildProfile(await apiGet(`/users/${encodeURIComponent(login)}`, { isRefresh: forceRefresh })),
       { fresh: forceRefresh }
     );
     if (Array.isArray(data?.possible_image_urls) && data.possible_image_urls.length) {
@@ -274,14 +409,20 @@ const handlers = {
     return { success: true, data };
   },
   async fetchCoalition({ userId, forceRefresh = false }) {
-    if (!(await getSession())) throw new LoginRequired();
+    if (!(await getCredentials())) throw new SetupRequired();
     const id = Number(userId);
     if (!Number.isInteger(id) || id <= 0) return { success: false, coalition: null };
     if (forceRefresh) coalitions.delete(id);
-    const query = forceRefresh ? '?refresh=1' : '';
-    const { coalition } = await once(coalitions, id, () => serverGet(`/coalitions/${id}${query}`), {
-      fresh: forceRefresh,
-    });
+    const { coalition } = await once(
+      coalitions,
+      id,
+      async () => {
+        const all = await apiGet(`/users/${id}/coalitions`, { isRefresh: forceRefresh });
+        const last = Array.isArray(all) ? all[all.length - 1] : null;
+        return { coalition: last ? { name: last.name, color: last.color } : null };
+      },
+      { fresh: forceRefresh }
+    );
     return { success: Boolean(coalition), coalition };
   },
   async fetchAvatar({ urls }) {

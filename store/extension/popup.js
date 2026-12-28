@@ -1,5 +1,9 @@
 const status = document.getElementById('status');
-const button = document.getElementById('action');
+const setupForm = document.getElementById('setup');
+const clientIdInput = document.getElementById('client-id');
+const clientSecretInput = document.getElementById('client-secret');
+const saveCredsBtn = document.getElementById('save-creds');
+const cancelSetupBtn = document.getElementById('cancel-setup');
 const search = document.getElementById('search');
 const query = document.getElementById('query');
 const searchStatus = document.getElementById('search-status');
@@ -7,11 +11,17 @@ const result = document.getElementById('result');
 const rateLimitEl = document.getElementById('rate-limit');
 const serverSetting = document.getElementById('server-setting');
 const only1337 = document.getElementById('only-1337');
-let currentLogin = null;
+const connectedActions = document.getElementById('connected-actions');
+const editCredsBtn = document.getElementById('edit-creds');
+const disconnectBtn = document.getElementById('action');
+const accessBtn = document.getElementById('access-btn');
+
+let isConnected = false;
+let savedClientId = '';
 
 function renderRateLimit(stats) {
   if (!rateLimitEl) return;
-  if (!currentLogin) {
+  if (!isConnected) {
     rateLimitEl.hidden = true;
     rateLimitEl.textContent = '';
     rateLimitEl.className = 'rate-limit';
@@ -29,27 +39,40 @@ function renderRateLimit(stats) {
   rateLimitEl.hidden = false;
 }
 
-function show(login, error, rateLimit) {
-  currentLogin = login || null;
-  status.textContent =
-    error ||
-    (login
-      ? `Logged in as ${login}. Hover a name on Discord in your browser.`
-      : 'Log in to see 42 profiles on Discord.');
-  button.textContent = login ? 'Log out' : 'Log in with 42';
-  button.className = login ? 'secondary' : '';
-  button.dataset.action = login ? 'logout' : 'login';
-  button.disabled = false;
-  button.hidden = false;
-  if (serverSetting) serverSetting.hidden = false;
-  search.hidden = !login;
-  renderRateLimit(rateLimit);
-  if (!login) {
-    result.replaceChildren();
-    say('');
-  } else {
-    query.focus();
+function showSetup({ error = null, allowCancel = false } = {}) {
+  status.textContent = error || 'Enter your 42 API credentials to connect directly.';
+  status.className = error ? 'error' : '';
+  if (accessBtn) accessBtn.hidden = true;
+  if (setupForm) setupForm.hidden = false;
+  if (cancelSetupBtn) cancelSetupBtn.hidden = !allowCancel;
+  if (clientIdInput && savedClientId && !clientIdInput.value) {
+    clientIdInput.value = savedClientId;
   }
+  if (clientSecretInput) clientSecretInput.value = '';
+  if (saveCredsBtn) saveCredsBtn.disabled = false;
+  search.hidden = true;
+  if (connectedActions) connectedActions.hidden = true;
+  if (serverSetting) serverSetting.hidden = true;
+  if (rateLimitEl) rateLimitEl.hidden = true;
+  result.replaceChildren();
+  say('');
+  (clientIdInput?.value ? clientSecretInput : clientIdInput)?.focus?.();
+}
+
+function showConnected(clientId, rateLimit, error = null) {
+  isConnected = true;
+  savedClientId = clientId || savedClientId;
+  status.textContent =
+    error || 'Connected to 42 API. Hover a name on Discord in your browser.';
+  status.className = error ? 'error' : '';
+  if (accessBtn) accessBtn.hidden = true;
+  if (setupForm) setupForm.hidden = true;
+  search.hidden = false;
+  if (connectedActions) connectedActions.hidden = false;
+  if (disconnectBtn) disconnectBtn.disabled = false;
+  if (serverSetting) serverSetting.hidden = false;
+  renderRateLimit(rateLimit);
+  query.focus();
 }
 
 function say(message) {
@@ -71,7 +94,7 @@ async function findProfile(text) {
   result.replaceChildren();
   const login = readLogin(text);
   if (!login) return say('Type a 42 login, such as jdoe.');
-  say('Searching');
+  say('Searching…');
   let response;
   try {
     response = await chrome.runtime.sendMessage({ action: 'fetchUserProfile', username: login });
@@ -79,7 +102,10 @@ async function findProfile(text) {
     response = { success: false, error: error.message };
   }
   if (request !== latestSearch) return;
-  if (response?.code === 'login_required') return show(null, response.error);
+  if (response?.code === 'login_required') {
+    isConnected = false;
+    return showSetup({ error: response.error });
+  }
   if (!response?.success) return say(response?.error || 'No response');
   say('');
   showCard(response.data, search, { container: result });
@@ -90,23 +116,87 @@ search.addEventListener('submit', (event) => {
   findProfile(query.value);
 });
 
-async function send(action) {
+async function send(message) {
+  const payload = typeof message === 'string' ? { action: message } : message;
   try {
-    return await chrome.runtime.sendMessage({ action });
+    return await chrome.runtime.sendMessage(payload);
   } catch (error) {
     return { success: false, error: error.message };
   }
 }
 
+if (setupForm) {
+  setupForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (saveCredsBtn) saveCredsBtn.disabled = true;
+    status.textContent = 'Verifying credentials with 42 API…';
+    status.className = '';
+    const response = await send({
+      action: 'saveCredentials',
+      clientId: clientIdInput?.value || '',
+      clientSecret: clientSecretInput?.value || '',
+    });
+    if (response?.success) {
+      const current = await send('status');
+      showConnected(response.clientId || current?.clientId, current?.rateLimit || null);
+    } else {
+      showSetup({ error: response?.error || 'Could not verify credentials', allowCancel: isConnected });
+    }
+  });
+}
+
+if (cancelSetupBtn) {
+  cancelSetupBtn.addEventListener('click', async () => {
+    const current = await send('status');
+    if (current?.connected) {
+      showConnected(current.clientId, current.rateLimit);
+    } else {
+      showSetup();
+    }
+  });
+}
+
+if (editCredsBtn) {
+  editCredsBtn.addEventListener('click', () => {
+    showSetup({ allowCancel: true });
+  });
+}
+
+if (disconnectBtn) {
+  disconnectBtn.addEventListener('click', async () => {
+    disconnectBtn.disabled = true;
+    const response = await send('logout');
+    if (response?.success) {
+      isConnected = false;
+      savedClientId = '';
+      if (clientIdInput) clientIdInput.value = '';
+      showSetup();
+    } else {
+      disconnectBtn.disabled = false;
+      status.textContent = response?.error || 'Could not disconnect';
+      status.className = 'error';
+    }
+  });
+}
+
 function askForAccess() {
-  status.textContent = 'Allow access to Discord, 42 photos and the profile server.';
-  button.textContent = 'Allow access';
-  button.className = '';
-  button.dataset.action = 'access';
-  button.disabled = false;
-  button.hidden = false;
+  status.textContent = 'Allow access to Discord and 42 Intra.';
+  status.className = '';
+  if (setupForm) setupForm.hidden = true;
+  search.hidden = true;
+  if (connectedActions) connectedActions.hidden = true;
   if (serverSetting) serverSetting.hidden = true;
   if (rateLimitEl) rateLimitEl.hidden = true;
+  if (accessBtn) {
+    accessBtn.disabled = false;
+    accessBtn.hidden = false;
+  }
+}
+
+if (accessBtn) {
+  accessBtn.addEventListener('click', async () => {
+    if (await chrome.permissions.request({ origins: neededOrigins() })) await start();
+  });
 }
 
 async function loadSettings() {
@@ -138,24 +228,13 @@ async function start() {
   const wanted = neededOrigins();
   if (!(await chrome.permissions.contains({ origins: wanted }))) return askForAccess();
   await loadSettings();
-  const result = await send('status');
-  show(result?.login || null, result?.success === false ? result.error : null, result?.rateLimit);
-}
-
-button.addEventListener('click', async () => {
-  const { action } = button.dataset;
-  if (action === 'access') {
-    // Must be requested directly from the click
-    if (await chrome.permissions.request({ origins: neededOrigins() })) await start();
-    return;
-  }
-  button.disabled = true;
-  const result = await send(action);
-  if (action === 'login') {
-    show(result?.success ? result.login : null, result?.success ? null : result?.error);
+  const res = await send('status');
+  if (res?.connected) {
+    showConnected(res.clientId, res.rateLimit);
   } else {
-    show(result?.success ? null : currentLogin, result?.success ? null : result?.error);
+    isConnected = false;
+    showSetup({ error: res?.success === false ? res.error : null });
   }
-});
+}
 
 start();
