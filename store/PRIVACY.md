@@ -1,35 +1,36 @@
 # Privacy policy: 1337 Discord Profile Hover
 
-This is an unofficial tool. It is not made or endorsed by 42.
+This is an unofficial tool. It is not made or endorsed by 1337, 42, or Discord.
+
+## No third-party server
+
+This extension communicates **directly** from your browser to `https://api.intra.42.fr`
+and `https://cdn.intra.42.fr`. There is no proxy server, no analytics, and no database.
 
 ## What the extension reads
 
-- On discord.com, the text of names you hover or click, to find a 42 login in them.
-  Messages are not collected or sent anywhere.
-- When you hover or click a name, the login found in it is sent to our server.
+- On `discord.com`, the text of names you hover or click, to extract a 42 login.
+  Discord messages and conversations are never collected or sent anywhere.
+- When you hover, click, or search a login, that login is sent directly to the
+  official 42 API (`https://api.intra.42.fr/v2/users/<login>`).
 
-## Logging in
+## Credentials & storage
 
-You log in on 42's own page, so the extension never sees your password. Our
-server uses the login code once to read your 42 login, then discards your 42
-token. It gives the extension a session that lasts 30 days and is stored in your
-browser. Logging out removes it.
+- You enter your own 42 API application `Client ID` and `Client Secret` in the
+  extension popup.
+- Both values and the short-lived 42 OAuth access token are stored locally in
+  `chrome.storage.local` inside your browser profile and are only ever sent to
+  `https://api.intra.42.fr/oauth/token`.
+- Clicking **Disconnect** removes your credentials, token, and cached profiles.
 
-## Profile data
+## Profile data & photos
 
-For a looked-up student, the server reads from the 42 API and returns: name,
-login, email, campus and current seat, pool, level, grade, skills, projects and
-marks, evaluation points, wallet, blackhole date, coalition and photo address.
-
-Photos are loaded by your browser directly from 42, using your intra session if
-you have one.
-
-## Storage and sharing
-
-- The server keeps profiles in memory for about 5 minutes. It has no database.
-- Our hosting provider, Cloudflare, processes requests and keeps technical logs.
-- Data is not sold, used for advertising, or shared with anyone else.
+- Profile fields (name, login, email, campus, seat, pool, level, grade, skills,
+  projects, evaluation points, wallet, blackhole date, coalition, and photo URL)
+  are cached in memory for up to 5 minutes to avoid redundant 42 API calls.
+- Photos are loaded by your browser directly from `https://cdn.intra.42.fr` using
+  your existing intra session if signed in.
 
 ## Contact
 
-Open an issue at <https://github.com/radouane-tamouss/profile-hover-42/issues>.
+Open an issue at <https://github.com/K0UM0RI/profile-hover-42/issues>.
