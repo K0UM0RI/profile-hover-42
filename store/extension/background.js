@@ -5,6 +5,7 @@ if (typeof importScripts === 'function') importScripts('config.js');
 
 const { API_BASE, CLIENT_ID } = self.CONFIG;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const SERVER_TIMEOUT_MS = 12000;
 const PROFILE_CACHE_MAX = 200;
 const AVATAR_CACHE_MAX = 100;
 const DEFAULT_LOOKUPS_LIMIT = 60;
@@ -82,9 +83,33 @@ async function recordRateLimit(response, { isRefresh = false } = {}) {
   await chrome.storage.local.set({ rateLimit: next });
 }
 
+function serverFetch(url, options = {}) {
+  const init = { ...options };
+  if (!init.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    init.signal = AbortSignal.timeout(SERVER_TIMEOUT_MS);
+  }
+  return fetch(url, init).catch((error) => {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      const err = new Error('Profile server timed out, try again');
+      err.code = 'timeout';
+      throw err;
+    }
+    const err = new Error('Could not reach profile server (check that the local server is running)');
+    err.code = 'server_unreachable';
+    throw err;
+  });
+}
+
 async function readJson(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Server error ${response.status}`);
+  if (!response.ok) {
+    const err = new Error(data.error || `Server error ${response.status}`);
+    err.status = response.status;
+    err.code =
+      data.code ||
+      (response.status === 404 ? 'not_found' : response.status === 429 ? 'rate_limited' : undefined);
+    throw err;
+  }
   return data;
 }
 
@@ -108,7 +133,7 @@ async function logIn() {
   }
 
   const { session, login } = await readJson(
-    await fetch(`${API_BASE}/auth/login`, {
+    await serverFetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: params.get('code'), redirectUri }),
@@ -121,7 +146,7 @@ async function logIn() {
 async function serverGet(path) {
   const session = await getSession();
   if (!session) throw new LoginRequired();
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await serverFetch(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${session}` },
   });
   if (response.status === 401) {

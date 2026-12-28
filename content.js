@@ -181,7 +181,7 @@ function requestProfileForClick(username, anchorEl) {
         showCard(response.data, anchorEl);
       } else if (response && response.error) {
         console.log(`1337 Discord Profile Hover: ${response.error}`);
-        if (response.code === 'login_required' && anchorEl.isConnected) {
+        if (anchorEl.isConnected) {
           showStatusCard(username, anchorEl, response.error, { fromHover: false });
         }
       }
@@ -1058,8 +1058,9 @@ function requestHoverCard(login, element) {
 
       if (error) {
         console.log(`1337 Discord Profile Hover: ${error}`);
-        // A login prompt is not remembered, so hovering works right after login
-        if (response?.code !== 'login_required') {
+        // Only negatively cache confirmed 404s so transient errors (429, server restart, timeout) retry immediately
+        const isNotFound = response?.code === 'not_found' || /No 42 profile/i.test(error);
+        if (isNotFound) {
           if (failedLookups.size >= PROFILE_CACHE_MAX) {
             failedLookups.delete(failedLookups.keys().next().value);
           }

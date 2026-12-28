@@ -5,6 +5,8 @@
 // Their own 42 token is used once, to learn who they are, then dropped.
 
 const API = 'https://api.intra.42.fr';
+const API_TIMEOUT_MS = 10000;
+const API_MIN_INTERVAL_MS = 520;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 500;
@@ -21,12 +23,15 @@ const pending = new Map();
 const usage = new Map();
 let appToken = null;
 let appTokenPending = null;
+let apiQueue = Promise.resolve();
+let lastApiCallAt = 0;
 
 class HttpError extends Error {
-  constructor(status, message, headers = {}) {
+  constructor(status, message, headers = {}, code = undefined) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.code = code;
   }
 }
 
@@ -142,8 +147,40 @@ function rateLimitHeaders(login) {
 
 // ---- 42 API ----------------------------------------------------------------
 
+function fetchWithTimeout(url, options = {}, timeoutMs = API_TIMEOUT_MS) {
+  const init = { ...options };
+  if (!init.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    init.signal = AbortSignal.timeout(timeoutMs);
+  }
+  return fetch(url, init).catch((error) => {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new HttpError(504, '42 took too long to respond, try again', {}, 'timeout');
+    }
+    throw new HttpError(502, 'Could not reach 42 API', {}, 'upstream_unreachable');
+  });
+}
+
+function pace42Api(env) {
+  const configured = env?.API_MIN_INTERVAL_MS;
+  const minInterval =
+    configured !== undefined && configured !== '' && Number.isFinite(Number(configured))
+      ? Math.max(0, Number(configured))
+      : API_MIN_INTERVAL_MS;
+  if (minInterval <= 0) return Promise.resolve();
+
+  const wait = apiQueue.then(async () => {
+    const remaining = lastApiCallAt + minInterval - Date.now();
+    if (remaining > 0) {
+      await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+    lastApiCallAt = Date.now();
+  });
+  apiQueue = wait.catch(() => {});
+  return wait;
+}
+
 async function requestToken(env, params) {
-  const response = await fetch(`${API}/oauth/token`, {
+  const response = await fetchWithTimeout(`${API}/oauth/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -178,25 +215,33 @@ async function getAppToken(env) {
   return appTokenPending;
 }
 
-async function apiGet(env, path, retries = 1) {
-  const response = await fetch(`${API}/v2${path}`, {
+async function apiGet(env, path, retries = 2, attempt = 0) {
+  await pace42Api(env);
+  const response = await fetchWithTimeout(`${API}/v2${path}`, {
     headers: { Authorization: `Bearer ${await getAppToken(env)}` },
   });
   if (response.ok) return response.json();
-  if (retries > 0 && (response.status === 401 || response.status === 429)) {
+  const retryable =
+    response.status === 401 ||
+    response.status === 429 ||
+    response.status === 502 ||
+    response.status === 503 ||
+    response.status === 504;
+  if (retries > 0 && retryable) {
     if (response.status === 401) {
       appToken = null;
     } else {
-      const retryAfter = Number(response.headers.get('Retry-After'));
+      const retryAfter = Number(response.headers?.get?.('Retry-After'));
+      const baseDelay = response.status === 429 ? 1100 * (attempt + 1) : 500 * (attempt + 1);
       const delayMs =
-        Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : 1100;
+        Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : baseDelay;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-    return apiGet(env, path, retries - 1);
+    return apiGet(env, path, retries - 1, attempt + 1);
   }
-  if (response.status === 404) throw new HttpError(404, 'No 42 profile with this login');
-  if (response.status === 429) throw new HttpError(429, '42 is busy, try again shortly');
-  throw new HttpError(502, `42 answered with ${response.status}`);
+  if (response.status === 404) throw new HttpError(404, 'No 42 profile with this login', {}, 'not_found');
+  if (response.status === 429) throw new HttpError(429, '42 is busy, try again shortly', {}, 'rate_limited');
+  throw new HttpError(502, `42 answered with ${response.status}`, {}, 'upstream_error');
 }
 
 // Serves from memory, and merges identical requests that arrive together
@@ -313,7 +358,7 @@ async function logIn(request, env) {
   });
   if (!token) throw new HttpError(401, '42 refused the login, try again');
 
-  const response = await fetch(`${API}/v2/me`, {
+  const response = await fetchWithTimeout(`${API}/v2/me`, {
     headers: { Authorization: `Bearer ${token.access_token}` },
   });
   if (!response.ok) throw new HttpError(502, 'Could not read your 42 account');
@@ -395,7 +440,10 @@ export default {
     try {
       return await route(request, env);
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status, error.headers);
+      if (error instanceof HttpError) {
+        const body = error.code ? { error: error.message, code: error.code } : { error: error.message };
+        return json(body, error.status, error.headers);
+      }
       console.error(error);
       return json({ error: 'Server error' }, 500);
     }
@@ -409,4 +457,6 @@ export function resetState() {
   usage.clear();
   appToken = null;
   appTokenPending = null;
+  apiQueue = Promise.resolve();
+  lastApiCallAt = 0;
 }

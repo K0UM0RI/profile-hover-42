@@ -33,6 +33,7 @@ const env = {
   CLIENT_SECRET: 'fake-secret-for-tests',
   SESSION_KEY: 'k'.repeat(64),
   ALLOWED_REDIRECTS: REDIRECT,
+  API_MIN_INTERVAL_MS: '0',
 };
 let calls;
 
@@ -141,6 +142,45 @@ test('reports an unknown student', async () => {
   await send({ action: 'login' });
   const result = await send({ action: 'fetchUserProfile', username: 'nobody' });
   assert.match(result.error, /No 42 profile/);
+  assert.equal(result.code, 'not_found');
+});
+
+test('server retries transient 429/503 errors and paces concurrent 42 API calls', async () => {
+  const { session } = await (await login({ code: 'good', redirectUri: REDIRECT })).json();
+  const realFetch = globalThis.fetch;
+  let attempts = 0;
+  const timestamps = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input);
+    if (url.pathname === '/v2/users/flaky') {
+      attempts += 1;
+      if (attempts === 1) return new Response(JSON.stringify({}), { status: 429, headers: { 'Retry-After': '0' } });
+      if (attempts === 2) return new Response(JSON.stringify({}), { status: 503 });
+      return reply({ id: 9, login: 'flaky', cursus_users: [], projects_users: [] });
+    }
+    if (url.pathname.startsWith('/v2/users/paced')) {
+      timestamps.push(Date.now());
+      const loginName = url.pathname.split('/').pop();
+      return reply({ id: 10, login: loginName, cursus_users: [], projects_users: [] });
+    }
+    return realFetch(input, init);
+  };
+  try {
+    const res = await call('/profiles/flaky', { headers: { Authorization: `Bearer ${session}` } });
+    assert.equal(res.status, 200);
+    assert.equal(attempts, 3);
+
+    const [r1, r2] = await Promise.all([
+      call('/profiles/paceda', { headers: { Authorization: `Bearer ${session}` } }, { API_MIN_INTERVAL_MS: '45' }),
+      call('/profiles/pacedb', { headers: { Authorization: `Bearer ${session}` } }, { API_MIN_INTERVAL_MS: '45' }),
+    ]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(timestamps.length, 2);
+    assert.ok(timestamps[1] - timestamps[0] >= 35, `expected paced gap >= 35ms, got ${timestamps[1] - timestamps[0]}ms`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('server refuses unknown extensions, bad codes and other campuses', async () => {
