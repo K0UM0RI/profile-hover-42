@@ -9,8 +9,8 @@ const API_MIN_INTERVAL_MS = 520;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const PROFILE_CACHE_MAX = 200;
 const AVATAR_CACHE_MAX = 100;
-const DEFAULT_LOOKUPS_LIMIT = 60;
-const DEFAULT_REFRESHES_LIMIT = 10;
+const HOURLY_LIMIT = 1200;
+const HOUR_MS = 60 * 60 * 1000;
 const LOGIN_PATTERN = /^[a-z][a-z0-9_-]{1,19}$/;
 
 const profiles = new Map();
@@ -58,32 +58,36 @@ async function disconnect() {
 
 function normalizeRateLimit(saved) {
   const now = Date.now();
-  const nextMinute = (Math.floor(now / 60000) + 1) * 60000;
+  const nextHour = (Math.floor(now / HOUR_MS) + 1) * HOUR_MS;
   if (!saved || !(saved.resetAt > now)) {
     return {
-      lookupsUsed: 0,
-      lookupsLimit: saved?.lookupsLimit || DEFAULT_LOOKUPS_LIMIT,
-      refreshesUsed: 0,
-      refreshesLimit: saved?.refreshesLimit || DEFAULT_REFRESHES_LIMIT,
-      resetAt: nextMinute,
+      hourlyUsed: 0,
+      hourlyLimit: saved?.hourlyLimit || HOURLY_LIMIT,
+      resetAt: nextHour,
     };
   }
   return {
-    lookupsUsed: Math.max(0, Number(saved.lookupsUsed) || 0),
-    lookupsLimit: Number(saved.lookupsLimit) || DEFAULT_LOOKUPS_LIMIT,
-    refreshesUsed: Math.max(0, Number(saved.refreshesUsed) || 0),
-    refreshesLimit: Number(saved.refreshesLimit) || DEFAULT_REFRESHES_LIMIT,
+    hourlyUsed: Math.max(0, Number(saved.hourlyUsed) || 0),
+    hourlyLimit: Number(saved.hourlyLimit) || HOURLY_LIMIT,
     resetAt: saved.resetAt,
   };
 }
 
-async function recordUsage({ isRefresh = false } = {}) {
+async function recordUsage(response) {
   const current = normalizeRateLimit((await chrome.storage.local.get('rateLimit')).rateLimit);
-  const next = {
-    ...current,
-    lookupsUsed: current.lookupsUsed + 1,
-    refreshesUsed: current.refreshesUsed + (isRefresh ? 1 : 0),
-  };
+  const headerLimit = Number(response?.headers?.get?.('X-Hourly-RateLimit-Limit'));
+  const headerRemaining = Number(response?.headers?.get?.('X-Hourly-RateLimit-Remaining'));
+  const next =
+    Number.isFinite(headerLimit) && headerLimit > 0 && Number.isFinite(headerRemaining)
+      ? {
+          hourlyUsed: Math.max(0, headerLimit - headerRemaining),
+          hourlyLimit: headerLimit,
+          resetAt: current.resetAt,
+        }
+      : {
+          ...current,
+          hourlyUsed: current.hourlyUsed + 1,
+        };
   await chrome.storage.local.set({ rateLimit: next });
 }
 
@@ -167,14 +171,14 @@ async function getAppToken() {
   return appTokenPending;
 }
 
-async function apiGet(path, { isRefresh = false, retries = 2, attempt = 0 } = {}) {
+async function apiGet(path, { retries = 2, attempt = 0 } = {}) {
   await pace42Api();
   const token = await getAppToken();
   const response = await fetchWithTimeout(`${API}/v2${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (response.ok) {
-    await recordUsage({ isRefresh });
+    await recordUsage(response);
     return response.json();
   }
   const retryable =
@@ -194,7 +198,7 @@ async function apiGet(path, { isRefresh = false, retries = 2, attempt = 0 } = {}
         Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : baseDelay;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-    return apiGet(path, { isRefresh, retries: retries - 1, attempt: attempt + 1 });
+    return apiGet(path, { retries: retries - 1, attempt: attempt + 1 });
   }
   if (response.status === 404) {
     throw new ApiError('No 42 profile with this login', { status: 404, code: 'not_found' });
@@ -400,7 +404,7 @@ const handlers = {
     const data = await once(
       profiles,
       login,
-      async () => buildProfile(await apiGet(`/users/${encodeURIComponent(login)}`, { isRefresh: forceRefresh })),
+      async () => buildProfile(await apiGet(`/users/${encodeURIComponent(login)}`)),
       { fresh: forceRefresh }
     );
     if (Array.isArray(data?.possible_image_urls) && data.possible_image_urls.length) {
@@ -417,7 +421,7 @@ const handlers = {
       coalitions,
       id,
       async () => {
-        const all = await apiGet(`/users/${id}/coalitions`, { isRefresh: forceRefresh });
+        const all = await apiGet(`/users/${id}/coalitions`);
         const last = Array.isArray(all) ? all[all.length - 1] : null;
         return { coalition: last ? { name: last.name, color: last.color } : null };
       },

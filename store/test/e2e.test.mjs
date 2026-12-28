@@ -239,8 +239,8 @@ test('background worker handles invalid coalition IDs and forceRefresh bypasses 
   assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
 
   const statusAfter = await send({ action: 'status' });
-  assert.equal(statusAfter.rateLimit.lookupsUsed, 2);
-  assert.equal(statusAfter.rateLimit.refreshesUsed, 1);
+  assert.equal(statusAfter.rateLimit.hourlyUsed, 2);
+  assert.equal(statusAfter.rateLimit.hourlyLimit, 1200);
 
   await send({ action: 'fetchCoalition', userId: 7 });
   await send({ action: 'fetchCoalition', userId: 7, forceRefresh: true });
@@ -394,7 +394,7 @@ test('popup connects with 42 credentials and searches profiles', async () => {
               connected,
               clientId: connected ? TEST_UID : null,
               rateLimit: connected
-                ? { lookupsUsed: 3, lookupsLimit: 60, refreshesUsed: 1, refreshesLimit: 10, resetAt: Date.now() + 30000 }
+                ? { hourlyUsed: 3, hourlyLimit: 1200, resetAt: Date.now() + 3600000 }
                 : null,
             };
           }
@@ -426,10 +426,10 @@ test('popup connects with 42 credentials and searches profiles', async () => {
   assert.equal(saved.setupDraft, undefined);
   assert.equal(elements.setup.hidden, true);
   assert.equal(elements.search.hidden, false);
-  assert.equal(elements['rate-limit'].textContent, 'Lookups: 3/60 · Refreshes: 1/10 (per min)');
+  assert.equal(elements['rate-limit'].textContent, '42 API: 3/1200 req/hr · 2 req/s paced');
 
   storageListener(
-    { rateLimit: { newValue: { lookupsUsed: 50, lookupsLimit: 60, refreshesUsed: 2, refreshesLimit: 10, resetAt: Date.now() + 30000 } } },
+    { rateLimit: { newValue: { hourlyUsed: 1000, hourlyLimit: 1200, resetAt: Date.now() + 3600000 } } },
     'local'
   );
   assert.equal(elements['rate-limit'].className, 'rate-limit warn');

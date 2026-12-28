@@ -29,12 +29,10 @@ function renderRateLimit(stats) {
   }
   const now = Date.now();
   const expired = !stats || !(stats.resetAt > now);
-  const lookupsLimit = Number(stats?.lookupsLimit) || 60;
-  const lookupsUsed = expired ? 0 : Math.max(0, Number(stats?.lookupsUsed) || 0);
-  const refreshesLimit = Number(stats?.refreshesLimit) || 10;
-  const refreshesUsed = expired ? 0 : Math.max(0, Number(stats?.refreshesUsed) || 0);
-  rateLimitEl.textContent = `Lookups: ${lookupsUsed}/${lookupsLimit} · Refreshes: ${refreshesUsed}/${refreshesLimit} (per min)`;
-  const highUsage = lookupsUsed / lookupsLimit >= 0.8 || refreshesUsed / refreshesLimit >= 0.8;
+  const hourlyLimit = Number(stats?.hourlyLimit) || 1200;
+  const hourlyUsed = expired ? 0 : Math.max(0, Number(stats?.hourlyUsed) || 0);
+  rateLimitEl.textContent = `42 API: ${hourlyUsed}/${hourlyLimit} req/hr · 2 req/s paced`;
+  const highUsage = hourlyUsed / hourlyLimit >= 0.8;
   rateLimitEl.className = highUsage ? 'rate-limit warn' : 'rate-limit';
   rateLimitEl.hidden = false;
 }

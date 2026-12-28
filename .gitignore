@@ -5,3 +5,7 @@ store/*.zip
 store/server/.dev.vars
 store/server/.wrangler/
 .DS_Store
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+.agents/
