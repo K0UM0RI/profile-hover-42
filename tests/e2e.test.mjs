@@ -14,14 +14,15 @@ if (!globalThis.crypto) {
   globalThis.crypto = webcrypto;
 }
 
-const store = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = mkdtempSync(join(tmpdir(), 'ph42-'));
-execFileSync('node', [join(store, 'build.mjs'), '--out', dist, '--no-zip']);
+const chromeDir = join(dist, 'chrome');
+const shareDir = join(dist, 'chrome-share');
+const firefoxDir = join(dist, 'firefox');
+execFileSync('node', [join(root, 'scripts', 'build.mjs'), '--out', dist, '--no-zip']);
 
 after(() => {
-  for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  rmSync(dist, { recursive: true, force: true });
 });
 
 const TEST_UID = 'u-test-uid-1234';
@@ -79,7 +80,7 @@ function startExtension({ firefox = false, loadImage, fetchImpl = fake42, minInt
         : fetchImpl(url, init),
   });
   context.self = context;
-  const dir = firefox ? `${dist}-firefox` : dist;
+  const dir = firefox ? firefoxDir : chromeDir;
   const run = (file) => vm.runInContext(readFileSync(join(dir, file), 'utf8'), context);
   if (firefox) {
     JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).background.scripts.forEach(run);
@@ -186,7 +187,7 @@ test('retries transient 429/503 errors and paces concurrent 42 API calls', async
 });
 
 test('the package holds no hardcoded secrets and no debug logging', () => {
-  for (const dir of [dist, `${dist}-share`, `${dist}-firefox`]) {
+  for (const dir of [chromeDir, shareDir, firefoxDir]) {
     const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|json|html)$/.test(f));
     for (const file of files) {
       assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /s-s4t2|u-s4t2/, file);
@@ -197,9 +198,9 @@ test('the package holds no hardcoded secrets and no debug logging', () => {
 
 test('only the shared Chrome package carries the fixed key', () => {
   const manifest = (dir) => JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  assert.ok(manifest(`${dist}-share`).key);
-  assert.equal(manifest(dist).key, undefined);
-  assert.equal(manifest(`${dist}-firefox`).key, undefined);
+  assert.ok(manifest(shareDir).key);
+  assert.equal(manifest(chromeDir).key, undefined);
+  assert.equal(manifest(firefoxDir).key, undefined);
 });
 
 test('buildProfile prefers 42cursus over piscine and selects primary campus', () => {
@@ -286,7 +287,7 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
     window: { innerWidth: 1280, innerHeight: 720 },
     chrome: { runtime: { sendMessage: noop } },
   });
-  vm.runInContext(readFileSync(join(store, '..', 'content.js'), 'utf8'), ctx);
+  vm.runInContext(readFileSync(join(root, 'src', 'content.js'), 'utf8'), ctx);
 
   assert.equal(ctx.extract42Login('Sam [srivers]'), 'srivers');
   assert.equal(ctx.extract42Login('Sam [DBZ]'), null);
@@ -407,7 +408,7 @@ test('popup connects with 42 credentials and searches profiles', async () => {
       },
     },
   });
-  for (const file of ['content.js', 'popup.js']) vm.runInContext(readFileSync(join(dist, file), 'utf8'), ctx);
+  for (const file of ['content.js', 'popup.js']) vm.runInContext(readFileSync(join(chromeDir, file), 'utf8'), ctx);
   ctx.showCard = (data, anchor, options) => shown.push([data.login, options.container]);
 
   await new Promise((resolve) => setTimeout(resolve, 0));

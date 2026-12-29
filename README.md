@@ -53,22 +53,22 @@ Unofficial. Not made or endorsed by 1337, 42, or Discord.
 - Search any 42 login directly from the popup.
 - Optional **Only show cards on the 1337 Discord server** toggle.
 - Built-in 42 API rate pacing (~2 req/s), 10s timeouts, automatic retries on `429`/`5xx`, and avatar download deduplication.
-- Credentials are stored locally in your browser (`chrome.storage.local`) and sent only to `https://api.intra.42.fr`. See [store/PRIVACY.md](store/PRIVACY.md).
+- Credentials are stored locally in your browser (`chrome.storage.local`) and sent only to `https://api.intra.42.fr`. See [PRIVACY.md](PRIVACY.md).
 
 ## Build from source
 
 Requires Node.js v18+ (zero npm dependencies):
 
 ```bash
-node store/build.mjs
+npm run build
 ```
 
-This creates unpacked builds (`store/dist`, `store/dist-share`, `store/dist-firefox`) and `.zip` packages (`store/profile-hover-42.zip`, `store/profile-hover-42-chrome-share.zip`, `store/profile-hover-42-firefox.zip`). Pass `--no-zip` to skip zipping.
+This creates unpacked builds (`dist/chrome`, `dist/chrome-share`, `dist/firefox`) and `.zip` packages (`dist/profile-hover-42.zip`, `dist/profile-hover-42-chrome-share.zip`, `dist/profile-hover-42-firefox.zip`). Run `npm run build:unpacked` (or pass `--no-zip` to `node scripts/build.mjs`) to skip zipping.
 
 ## Tests
 
 ```bash
-node --test store/test/*.test.mjs
+npm test
 ```
 
 ## License

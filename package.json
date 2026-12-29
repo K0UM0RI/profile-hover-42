@@ -1,0 +1,12 @@
+{
+  "name": "profile-hover-42",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-server Chrome/Edge/Brave and Firefox extension to hover 42/1337 logins on Discord.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:unpacked": "node scripts/build.mjs --no-zip",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,9 +1,4 @@
-store/dist/
-store/dist-share/
-store/dist-firefox/
-store/*.zip
-store/server/.dev.vars
-store/server/.wrangler/
+dist/
 .DS_Store
 AGENTS.md
 GEMINI.md
