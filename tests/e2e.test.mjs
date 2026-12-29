@@ -51,16 +51,26 @@ async function fake42(input, init = {}) {
   return reply({}, 404);
 }
 
-function startExtension({ firefox = false, loadImage, fetchImpl = fake42, minIntervalMs = 0 } = {}) {
-  const saved = {};
+function startExtension({
+  firefox = false,
+  loadImage,
+  fetchImpl = fake42,
+  minIntervalMs = 0,
+  localStore = {},
+  sessionStore = {},
+} = {}) {
+  const saved = localStore;
+  const session = sessionStore;
   let listener;
+  const makeArea = (store) => ({
+    get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, store[k]])),
+    set: async (values) => Object.assign(store, values),
+    remove: async (keys) => [keys].flat().forEach((k) => delete store[k]),
+  });
   const chrome = {
     storage: {
-      local: {
-        get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, saved[k]])),
-        set: async (values) => Object.assign(saved, values),
-        remove: async (keys) => [keys].flat().forEach((k) => delete saved[k]),
-      },
+      local: makeArea(saved),
+      session: makeArea(session),
     },
     runtime: { onMessage: { addListener: (fn) => (listener = fn) } },
   };
@@ -88,7 +98,7 @@ function startExtension({ firefox = false, loadImage, fetchImpl = fake42, minInt
     run('background.js');
   }
   const send = (message) => new Promise((resolve) => listener(message, {}, resolve));
-  return { send, saved, context };
+  return { send, saved, session, context };
 }
 
 beforeEach(() => {
@@ -335,6 +345,45 @@ test('content.js login extraction ignores uppercase tags and UI headings, and bl
   ctx.setOnly1337Server(false);
   ctx.window.location = { hostname: 'discord.com', pathname: '/channels/@me/123456' };
   assert.equal(ctx.isAllowedServer(), true);
+});
+
+test('profile and coalition caches persist across service worker restarts', async () => {
+  const localStore = {};
+  const sessionStore = {};
+  const worker1 = startExtension({ localStore, sessionStore });
+  await worker1.send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
+  assert.equal((await worker1.send({ action: 'fetchUserProfile', username: 'jdoe' })).success, true);
+  assert.equal((await worker1.send({ action: 'fetchCoalition', userId: 7 })).success, true);
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 1);
+  assert.equal(calls.filter((p) => p === '/v2/users/7/coalitions').length, 1);
+
+  const worker2 = startExtension({ localStore, sessionStore });
+  const profileRes = await worker2.send({ action: 'fetchUserProfile', username: 'jdoe' });
+  const coalitionRes = await worker2.send({ action: 'fetchCoalition', userId: 7 });
+  assert.equal(profileRes.success, true);
+  assert.equal(profileRes.data.login, 'jdoe');
+  assert.equal(coalitionRes.success, true);
+  assert.equal(coalitionRes.coalition.name, 'Freax');
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 1);
+  assert.equal(calls.filter((p) => p === '/v2/users/7/coalitions').length, 1);
+});
+
+test('clearCache wipes persisted caches and notifies tabs', async () => {
+  const localStore = {};
+  const sessionStore = {};
+  const { send } = startExtension({ localStore, sessionStore });
+  await send({ action: 'saveCredentials', clientId: TEST_UID, clientSecret: TEST_SECRET });
+  assert.equal((await send({ action: 'fetchUserProfile', username: 'jdoe' })).success, true);
+  assert.ok(sessionStore.profileCache?.jdoe);
+
+  const res = await send({ action: 'clearCache' });
+  assert.equal(res.success, true);
+  assert.equal(sessionStore.profileCache, undefined);
+  assert.equal(sessionStore.coalitionCache, undefined);
+  assert.equal(typeof localStore.cacheClearedAt, 'number');
+
+  assert.equal((await send({ action: 'fetchUserProfile', username: 'jdoe' })).success, true);
+  assert.equal(calls.filter((p) => p === '/v2/users/jdoe').length, 2);
 });
 
 test('popup connects with 42 credentials and searches profiles', async () => {

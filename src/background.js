@@ -23,6 +23,97 @@ let appToken = null;
 let appTokenPending = null;
 let apiQueue = Promise.resolve();
 let lastApiCallAt = 0;
+let cacheHydrated = false;
+let cacheHydrationPending = null;
+
+const cacheStorage = () => chrome.storage?.session || chrome.storage?.local;
+
+function pruneMap(store) {
+  const now = Date.now();
+  for (const [key, entry] of store) {
+    if (entry.expiresAt && entry.expiresAt <= now) {
+      store.delete(key);
+    }
+  }
+}
+
+function serializeCache(store) {
+  pruneMap(store);
+  const out = {};
+  for (const [key, entry] of store) {
+    out[key] = entry;
+  }
+  return out;
+}
+
+async function persistCache() {
+  const storage = cacheStorage();
+  if (!storage?.set) return;
+  await storage.set({
+    profileCache: serializeCache(profiles),
+    coalitionCache: serializeCache(coalitions),
+  });
+}
+
+async function hydrateCache() {
+  if (cacheHydrated) return;
+  const storage = cacheStorage();
+  if (!storage?.get) {
+    cacheHydrated = true;
+    return;
+  }
+  if (!cacheHydrationPending) {
+    cacheHydrationPending = storage
+      .get(['profileCache', 'coalitionCache'])
+      .then((saved) => {
+        const now = Date.now();
+        if (saved?.profileCache && typeof saved.profileCache === 'object') {
+          for (const [key, entry] of Object.entries(saved.profileCache)) {
+            if (profiles.size >= PROFILE_CACHE_MAX) break;
+            if (entry && (!entry.expiresAt || entry.expiresAt > now) && !profiles.has(key)) {
+              profiles.set(key, entry);
+            }
+          }
+        }
+        if (saved?.coalitionCache && typeof saved.coalitionCache === 'object') {
+          for (const [rawKey, entry] of Object.entries(saved.coalitionCache)) {
+            if (coalitions.size >= PROFILE_CACHE_MAX) break;
+            const id = Number(rawKey);
+            if (
+              Number.isInteger(id) &&
+              id > 0 &&
+              entry &&
+              (!entry.expiresAt || entry.expiresAt > now) &&
+              !coalitions.has(id)
+            ) {
+              coalitions.set(id, entry);
+            }
+          }
+        }
+        cacheHydrated = true;
+      })
+      .catch(() => {
+        cacheHydrated = true;
+      })
+      .finally(() => {
+        cacheHydrationPending = null;
+      });
+  }
+  return cacheHydrationPending;
+}
+
+async function clearAllCaches() {
+  profiles.clear();
+  coalitions.clear();
+  avatars.clear();
+  pending.clear();
+  pendingAvatars.clear();
+  cacheHydrated = true;
+  const storage = cacheStorage();
+  if (storage?.remove) {
+    await storage.remove(['profileCache', 'coalitionCache']).catch(() => {});
+  }
+}
 
 class SetupRequired extends Error {
   constructor(message = 'Click the extension icon and enter your 42 API credentials') {
@@ -46,11 +137,7 @@ async function getCredentials() {
 }
 
 async function disconnect() {
-  profiles.clear();
-  coalitions.clear();
-  avatars.clear();
-  pending.clear();
-  pendingAvatars.clear();
+  await clearAllCaches();
   appToken = null;
   appTokenPending = null;
   await chrome.storage.local.remove(['credentials', 'appToken', 'rateLimit']);
@@ -303,8 +390,9 @@ function once(store, key, load, { max = PROFILE_CACHE_MAX, ttlMs = CACHE_TTL_MS,
   const pendingKey = `${store === coalitions ? 'c' : 'p'}${fresh ? ':fresh' : ''}:${key}`;
   if (!pending.has(pendingKey)) {
     const request = load()
-      .then((value) => {
+      .then(async (value) => {
         cacheSet(store, key, value, max, ttlMs);
+        await persistCache().catch(() => {});
         return value;
       })
       .finally(() => pending.delete(pendingKey));
@@ -381,9 +469,7 @@ const handlers = {
       throw new ApiError('Client Secret must start with s-', { code: 'invalid_input' });
     }
     const token = await requestClientToken(id, secret);
-    profiles.clear();
-    coalitions.clear();
-    pending.clear();
+    await clearAllCaches();
     appToken = token;
     appTokenPending = null;
     await chrome.storage.local.set({
@@ -396,11 +482,20 @@ const handlers = {
     await disconnect();
     return { success: true };
   },
+  async clearCache() {
+    await clearAllCaches();
+    await chrome.storage.local.set({ cacheClearedAt: Date.now() });
+    return { success: true };
+  },
   async fetchUserProfile({ username, forceRefresh = false }) {
     if (!(await getCredentials())) throw new SetupRequired();
+    await hydrateCache();
     const login = String(username || '').trim().toLowerCase();
     if (!LOGIN_PATTERN.test(login)) throw new ApiError('Invalid login', { status: 400 });
-    if (forceRefresh) profiles.delete(login);
+    if (forceRefresh) {
+      profiles.delete(login);
+      persistCache().catch(() => {});
+    }
     const data = await once(
       profiles,
       login,
@@ -414,9 +509,13 @@ const handlers = {
   },
   async fetchCoalition({ userId, forceRefresh = false }) {
     if (!(await getCredentials())) throw new SetupRequired();
+    await hydrateCache();
     const id = Number(userId);
     if (!Number.isInteger(id) || id <= 0) return { success: false, coalition: null };
-    if (forceRefresh) coalitions.delete(id);
+    if (forceRefresh) {
+      coalitions.delete(id);
+      persistCache().catch(() => {});
+    }
     const { coalition } = await once(
       coalitions,
       id,
