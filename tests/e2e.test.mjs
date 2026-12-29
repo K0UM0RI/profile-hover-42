@@ -388,9 +388,11 @@ test('clearCache wipes persisted caches and notifies tabs', async () => {
 
 test('popup connects with 42 credentials and searches profiles', async () => {
   const element = () => ({
-    dataset: {}, value: '', textContent: '', hidden: false, checked: false, className: '', disabled: false,
+    dataset: {}, value: '', type: 'password', textContent: '', hidden: false, checked: false, className: '', disabled: false,
+    attrs: {},
     listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
+    setAttribute(name, val) { this.attrs[name] = val; },
     replaceChildren() {}, focus() {},
   });
   const elements = {
@@ -398,6 +400,7 @@ test('popup connects with 42 credentials and searches profiles', async () => {
     setup: element(),
     'client-id': element(),
     'client-secret': element(),
+    'toggle-secret': element(),
     'save-creds': element(),
     'cancel-setup': element(),
     search: element(),
@@ -405,9 +408,13 @@ test('popup connects with 42 credentials and searches profiles', async () => {
     'search-status': element(),
     result: element(),
     'rate-limit': element(),
+    'settings-group': element(),
+    'hover-enabled': element(),
+    'hover-delay': element(),
     'server-setting': element(),
     'only-1337': element(),
     'connected-actions': element(),
+    'clear-cache': element(),
     'edit-creds': element(),
     action: element(),
     'access-btn': element(),
@@ -465,6 +472,14 @@ test('popup connects with 42 credentials and searches profiles', async () => {
   assert.equal(elements.setup.hidden, false);
   assert.equal(elements.search.hidden, true);
 
+  // Secret visibility toggle switches input type between password and text
+  elements['toggle-secret'].listeners.click();
+  assert.equal(elements['client-secret'].type, 'text');
+  assert.equal(elements['toggle-secret'].textContent, 'Hide');
+  elements['toggle-secret'].listeners.click();
+  assert.equal(elements['client-secret'].type, 'password');
+  assert.equal(elements['toggle-secret'].textContent, 'Show');
+
   // Typing into Client ID saves a draft so closing the popup to copy the secret doesn't lose it
   elements['client-id'].value = TEST_UID;
   await elements['client-id'].listeners.input();
@@ -476,7 +491,26 @@ test('popup connects with 42 credentials and searches profiles', async () => {
   assert.equal(saved.setupDraft, undefined);
   assert.equal(elements.setup.hidden, true);
   assert.equal(elements.search.hidden, false);
+  assert.equal(elements['settings-group'].hidden, false);
   assert.equal(elements['rate-limit'].textContent, '42 API: 3/1200 req/hr · 2 req/s paced');
+
+  // Hover settings persist to chrome.storage.local
+  elements['hover-enabled'].checked = false;
+  elements['hover-enabled'].listeners.change();
+  assert.equal(saved.hoverEnabled, false);
+  assert.equal(elements['hover-delay'].disabled, true);
+  elements['hover-enabled'].checked = true;
+  elements['hover-enabled'].listeners.change();
+  assert.equal(saved.hoverEnabled, true);
+  assert.equal(elements['hover-delay'].disabled, false);
+  elements['hover-delay'].value = '300';
+  elements['hover-delay'].listeners.change();
+  assert.equal(saved.hoverDelayMs, 300);
+
+  // Clear cache button sends clearCache message
+  await elements['clear-cache'].listeners.click();
+  assert.deepEqual({ ...sent.at(-1) }, { action: 'clearCache' });
+  assert.equal(elements['search-status'].textContent, 'Cache cleared');
 
   storageListener(
     { rateLimit: { newValue: { hourlyUsed: 1000, hourlyLimit: 1200, resetAt: Date.now() + 3600000 } } },

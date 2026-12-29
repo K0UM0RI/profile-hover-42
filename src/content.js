@@ -315,6 +315,13 @@ if (document.readyState === 'loading') {
 // Single click handler for opening cards on username click or dismissing outside clicks
 document.addEventListener('click', (event) => {
   if (isExtensionPage()) return;
+  if (!hoverEnabled) {
+    if (hoveredName) {
+      hoveredName = null;
+      cancelPendingHover();
+    }
+    return;
+  }
   if (!isAllowedServer()) {
     if (cardVisible) removeCard();
     return;
@@ -869,27 +876,54 @@ const HOVER_NAME_SELECTOR =
 
 const failedLookups = new Map();
 const hoverProfiles = new Map();
+let hoverEnabled = true;
+let hoverShowDelayMs = HOVER_SHOW_DELAY_MS;
 let hoveredName = null;
 let hoverShowTimer = null;
 let hoverHideTimer = null;
 let hoverRequestId = 0;
 
+function setHoverSettings({ hoverEnabled: enabled, hoverDelayMs: delay } = {}) {
+  if (enabled !== undefined) {
+    hoverEnabled = enabled !== false;
+    if (!hoverEnabled) {
+      hoveredName = null;
+      cancelPendingHover();
+    }
+  }
+  if (delay !== undefined) {
+    const parsed = Number(delay);
+    hoverShowDelayMs = Number.isFinite(parsed)
+      ? Math.max(0, Math.min(2000, parsed))
+      : HOVER_SHOW_DELAY_MS;
+  }
+}
+
 if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
   chrome.storage.local
-    .get('only1337Server')
-    .then((result) => setOnly1337Server(result?.only1337Server))
+    .get(['only1337Server', 'hoverEnabled', 'hoverDelayMs'])
+    .then((result) => {
+      setOnly1337Server(result?.only1337Server);
+      setHoverSettings(result);
+    })
     .catch(() => {});
 }
 
 if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes.credentials || changes.session) {
+    if (changes.credentials || changes.session || changes.cacheClearedAt) {
       hoverProfiles.clear();
       failedLookups.clear();
     }
     if (changes.only1337Server) {
       setOnly1337Server(changes.only1337Server.newValue);
+    }
+    if (changes.hoverEnabled) {
+      setHoverSettings({ hoverEnabled: changes.hoverEnabled.newValue });
+    }
+    if (changes.hoverDelayMs) {
+      setHoverSettings({ hoverDelayMs: changes.hoverDelayMs.newValue });
     }
   });
 }
@@ -1053,6 +1087,13 @@ function requestHoverCard(login, element) {
 
 document.addEventListener('mouseover', (event) => {
   if (isExtensionPage()) return;
+  if (!hoverEnabled) {
+    if (hoveredName) {
+      hoveredName = null;
+      cancelPendingHover();
+    }
+    return;
+  }
   if (!isAllowedServer()) {
     if (hoveredName) {
       hoveredName = null;
@@ -1080,7 +1121,7 @@ document.addEventListener('mouseover', (event) => {
   hoveredName = element;
   hoverShowTimer = setTimeout(
     () => requestHoverCard(login, element),
-    HOVER_SHOW_DELAY_MS
+    hoverShowDelayMs
   );
 });
 

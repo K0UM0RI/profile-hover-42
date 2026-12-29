@@ -32,7 +32,11 @@ p.error { color: #f59e9e; }
   color: #ededed;
   font: 400 13px/1 system-ui, sans-serif;
 }
-#setup input:focus-visible, #query:focus-visible { outline: 2px solid #ededed; outline-offset: 1px; }
+#setup input:focus-visible, #query:focus-visible, #hover-delay:focus-visible { outline: 2px solid #ededed; outline-offset: 1px; }
+
+.secret-field { display: flex; gap: 6px; align-items: center; }
+.secret-field #client-secret { flex: 1; }
+.toggle-secret { width: auto; flex: none; margin: 0; padding: 0 10px; font-size: 12px; }
 
 #search { display: flex; gap: 8px; margin: 0 0 12px; }
 #query { flex: 1; }
@@ -45,8 +49,8 @@ p.error { color: #f59e9e; }
 #result .tooltip-42 .user-avatar { max-height: none; }
 #result .card-actions { position: static; }
 
-.button-row { display: flex; gap: 8px; margin-bottom: 12px; }
-.button-row > button { flex: 1; margin: 0; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.button-row > button { flex: 1 1 0; margin: 0; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 
 button {
   width: 100%;
@@ -78,18 +82,33 @@ button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
 .rate-limit[hidden] { display: none; }
 .rate-limit.warn { border-color: #7c4a15; color: #f5b971; }
 
+.settings-group { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
+.settings-group[hidden] { display: none; }
+
 .setting {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 0;
   color: #a1a1a6;
   font-size: 12px;
   line-height: 16px;
   cursor: pointer;
   user-select: none;
 }
+.setting-row { justify-content: space-between; }
 .setting[hidden] { display: none; }
 .setting input { margin: 0; accent-color: #ededed; cursor: pointer; }
+#hover-delay {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #333336;
+  border-radius: 6px;
+  background: #232325;
+  color: #ededed;
+  font: 400 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+#hover-delay:disabled { opacity: 0.5; cursor: default; }
 
 .note { margin: 0; color: #85858b; font-size: 12px; line-height: 16px; }

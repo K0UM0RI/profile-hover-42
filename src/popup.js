@@ -2,6 +2,7 @@ const status = document.getElementById('status');
 const setupForm = document.getElementById('setup');
 const clientIdInput = document.getElementById('client-id');
 const clientSecretInput = document.getElementById('client-secret');
+const toggleSecretBtn = document.getElementById('toggle-secret');
 const saveCredsBtn = document.getElementById('save-creds');
 const cancelSetupBtn = document.getElementById('cancel-setup');
 const search = document.getElementById('search');
@@ -9,9 +10,13 @@ const query = document.getElementById('query');
 const searchStatus = document.getElementById('search-status');
 const result = document.getElementById('result');
 const rateLimitEl = document.getElementById('rate-limit');
+const settingsGroup = document.getElementById('settings-group');
+const hoverEnabledInput = document.getElementById('hover-enabled');
+const hoverDelaySelect = document.getElementById('hover-delay');
 const serverSetting = document.getElementById('server-setting');
 const only1337 = document.getElementById('only-1337');
 const connectedActions = document.getElementById('connected-actions');
+const clearCacheBtn = document.getElementById('clear-cache');
 const editCredsBtn = document.getElementById('edit-creds');
 const disconnectBtn = document.getElementById('action');
 const accessBtn = document.getElementById('access-btn');
@@ -60,6 +65,14 @@ async function restoreDraft() {
   if (clientSecretInput && setupDraft.clientSecret) clientSecretInput.value = setupDraft.clientSecret;
 }
 
+function setSecretVisible(visible) {
+  if (clientSecretInput) clientSecretInput.type = visible ? 'text' : 'password';
+  if (toggleSecretBtn) {
+    toggleSecretBtn.textContent = visible ? 'Hide' : 'Show';
+    toggleSecretBtn.setAttribute?.('aria-label', visible ? 'Hide secret' : 'Show secret');
+  }
+}
+
 function showSetup({ error = null, allowCancel = false, clearSecret = false } = {}) {
   status.textContent = error || 'Enter your 42 API credentials to connect directly.';
   status.className = error ? 'error' : '';
@@ -70,9 +83,11 @@ function showSetup({ error = null, allowCancel = false, clearSecret = false } = 
     clientIdInput.value = savedClientId;
   }
   if (clearSecret && clientSecretInput) clientSecretInput.value = '';
+  setSecretVisible(false);
   if (saveCredsBtn) saveCredsBtn.disabled = false;
   search.hidden = true;
   if (connectedActions) connectedActions.hidden = true;
+  if (settingsGroup) settingsGroup.hidden = true;
   if (serverSetting) serverSetting.hidden = true;
   if (rateLimitEl) rateLimitEl.hidden = true;
   result.replaceChildren();
@@ -88,9 +103,12 @@ function showConnected(clientId, rateLimit, error = null) {
   status.className = error ? 'error' : '';
   if (accessBtn) accessBtn.hidden = true;
   if (setupForm) setupForm.hidden = true;
+  setSecretVisible(false);
   search.hidden = false;
   if (connectedActions) connectedActions.hidden = false;
   if (disconnectBtn) disconnectBtn.disabled = false;
+  if (clearCacheBtn) clearCacheBtn.disabled = false;
+  if (settingsGroup) settingsGroup.hidden = false;
   if (serverSetting) serverSetting.hidden = false;
   renderRateLimit(rateLimit);
   query.focus();
@@ -148,6 +166,11 @@ async function send(message) {
 
 if (clientIdInput) clientIdInput.addEventListener('input', () => saveDraft());
 if (clientSecretInput) clientSecretInput.addEventListener('input', () => saveDraft());
+if (toggleSecretBtn) {
+  toggleSecretBtn.addEventListener('click', () => {
+    setSecretVisible(clientSecretInput?.type === 'password');
+  });
+}
 
 if (setupForm) {
   setupForm.addEventListener('submit', async (event) => {
@@ -183,6 +206,16 @@ if (cancelSetupBtn) {
   });
 }
 
+if (clearCacheBtn) {
+  clearCacheBtn.addEventListener('click', async () => {
+    clearCacheBtn.disabled = true;
+    const response = await send('clearCache');
+    clearCacheBtn.disabled = false;
+    result.replaceChildren();
+    say(response?.success ? 'Cache cleared' : response?.error || 'Could not clear cache');
+  });
+}
+
 if (editCredsBtn) {
   editCredsBtn.addEventListener('click', async () => {
     await restoreDraft();
@@ -214,6 +247,7 @@ function askForAccess() {
   if (setupForm) setupForm.hidden = true;
   search.hidden = true;
   if (connectedActions) connectedActions.hidden = true;
+  if (settingsGroup) settingsGroup.hidden = true;
   if (serverSetting) serverSetting.hidden = true;
   if (rateLimitEl) rateLimitEl.hidden = true;
   if (accessBtn) {
@@ -229,9 +263,29 @@ if (accessBtn) {
 }
 
 async function loadSettings() {
-  if (!only1337 || !chrome.storage?.local?.get) return;
-  const { only1337Server } = await chrome.storage.local.get('only1337Server');
-  only1337.checked = Boolean(only1337Server);
+  if (!chrome.storage?.local?.get) return;
+  const saved = await chrome.storage.local.get(['only1337Server', 'hoverEnabled', 'hoverDelayMs']);
+  if (only1337) only1337.checked = Boolean(saved?.only1337Server);
+  if (hoverEnabledInput) {
+    hoverEnabledInput.checked = saved?.hoverEnabled !== false;
+  }
+  if (hoverDelaySelect) {
+    hoverDelaySelect.value = String(saved?.hoverDelayMs ?? 120);
+    hoverDelaySelect.disabled = hoverEnabledInput ? !hoverEnabledInput.checked : false;
+  }
+}
+
+if (hoverEnabledInput) {
+  hoverEnabledInput.addEventListener('change', () => {
+    if (hoverDelaySelect) hoverDelaySelect.disabled = !hoverEnabledInput.checked;
+    chrome.storage?.local?.set?.({ hoverEnabled: hoverEnabledInput.checked });
+  });
+}
+
+if (hoverDelaySelect) {
+  hoverDelaySelect.addEventListener('change', () => {
+    chrome.storage?.local?.set?.({ hoverDelayMs: Number(hoverDelaySelect.value) });
+  });
 }
 
 if (only1337) {

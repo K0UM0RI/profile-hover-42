@@ -17,7 +17,10 @@
       (any Redirect URI like <code>http://localhost</code> works), then paste your keys below. Stored locally in your browser only.
     </p>
     <input id="client-id" type="text" placeholder="Client ID / UID (u-...)" aria-label="42 Client ID" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-    <input id="client-secret" type="password" placeholder="Client Secret (s-...)" aria-label="42 Client Secret" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <div class="secret-field">
+      <input id="client-secret" type="password" placeholder="Client Secret (s-...)" aria-label="42 Client Secret" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button id="toggle-secret" type="button" class="secondary toggle-secret" aria-label="Show secret">Show</button>
+    </div>
     <div class="button-row">
       <button id="save-creds" type="submit">Connect to 42 API</button>
       <button id="cancel-setup" type="button" class="secondary" hidden>Cancel</button>
@@ -31,11 +34,27 @@
   <p id="search-status" role="status" hidden></p>
   <div id="result"></div>
   <p id="rate-limit" class="rate-limit" hidden></p>
-  <label id="server-setting" class="setting" hidden>
-    <input id="only-1337" type="checkbox">
-    <span>Only show cards on the 1337 Discord server</span>
-  </label>
+  <div id="settings-group" class="settings-group" hidden>
+    <label class="setting">
+      <input id="hover-enabled" type="checkbox" checked>
+      <span>Show card on hover</span>
+    </label>
+    <label class="setting setting-row">
+      <span>Hover delay</span>
+      <select id="hover-delay" aria-label="Hover delay">
+        <option value="0">Instant (0ms)</option>
+        <option value="120" selected>Fast (120ms)</option>
+        <option value="300">Medium (300ms)</option>
+        <option value="500">Slow (500ms)</option>
+      </select>
+    </label>
+    <label id="server-setting" class="setting">
+      <input id="only-1337" type="checkbox">
+      <span>Only show cards on the 1337 Discord server</span>
+    </label>
+  </div>
   <div id="connected-actions" class="button-row" hidden>
+    <button id="clear-cache" type="button" class="secondary">Clear cache</button>
     <button id="edit-creds" type="button" class="secondary">Update API key</button>
     <button id="action" type="button" class="secondary">Disconnect</button>
   </div>
