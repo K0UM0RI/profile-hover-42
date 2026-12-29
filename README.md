@@ -51,8 +51,10 @@ Unofficial. Not made or endorsed by 1337, 42, or Discord.
 - **More** shows evaluation points, wallet, recent projects, skills, and email.
 - Copy login, refresh card, or open the student's profile on intra.
 - Search any 42 login directly from the popup.
-- Optional **Only show cards on the 1337 Discord server** toggle.
+- Optional **Show card on hover** toggle, configurable **Hover delay** (`0–500ms`), and **Only show cards on the 1337 Discord server** toggle.
+- Persistent session cache across service worker restarts (plus a **Clear cache** button in the popup) to save 42 API quota.
 - Built-in 42 API rate pacing (~2 req/s), 10s timeouts, automatic retries on `429`/`5xx`, and avatar download deduplication.
+- Show/hide toggle for the Client Secret field during setup.
 - Credentials are stored locally in your browser (`chrome.storage.local`) and sent only to `https://api.intra.42.fr`. See [PRIVACY.md](PRIVACY.md).
 
 ## Build from source
