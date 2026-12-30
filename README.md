@@ -1,76 +1,103 @@
 # 1337 Discord Profile Hover
 
-Hover a 1337 / 42 login on Discord in your browser and see that student's profile
-card. You can also search any login directly from the extension's popup.
+Hover or click any 1337 / 42 login on Discord in your browser to see that student's profile card, or search any login directly from the extension popup.
 
-**Zero server required:** everything runs directly inside your browser extension
-using your own 42 API application credentials — no external proxy server, no
-local Node.js server, and no terminal setup needed.
+**Zero server required:** everything runs directly inside your browser extension using your own 42 API application credentials — no external proxy server, no local Node.js server, and no terminal setup needed.
 
-Unofficial. Not made or endorsed by 1337, 42, or Discord.
+> Unofficial. Not made or endorsed by 1337, 42, or Discord.
+
+## Preview
+
+<p align="center">
+  <img src="demo/screenshot.png" width="700" alt="Compact and expanded 42 profile card with photo and all student data blurred">
+</p>
+
+<p align="center"><sub>Compact profile card (left) and expanded <strong>More</strong> view (right). Photo and all student/42 data are blurred for privacy.</sub></p>
+
+<p align="center">
+  <img src="demo/popup-screenshot.png" width="700" alt="Extension popup showing 42 API credential setup and connected search/settings view">
+</p>
+
+<p align="center"><sub>Extension popup: one-time 42 API setup (left) and connected search, hourly quota, hover controls, and cache actions (right).</sub></p>
 
 ## Download
 
-| Browser | File |
-|---|---|
-| Chrome, Edge, Brave | [**Download for Chrome**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-chrome-share.zip) |
-| Firefox 140 or newer | [**Download for Firefox**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.zip) |
+| Browser | Package | Notes |
+|---|---|---|
+| Chrome, Edge, Brave | [**profile-hover-42-chrome-share.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-chrome-share.zip) | Unpacked install via Developer mode (keeps a stable extension ID across updates) |
+| Firefox 140+ (temporary) | [**profile-hover-42-firefox.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.zip) | Unsigned zip for `about:debugging` temporary install |
+| Firefox 140+ (permanent) | [**profile-hover-42-firefox.xpi**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.xpi) | Signed unlisted add-on (attached automatically on releases built with AMO signing secrets) |
 
-<p align="center">
-  <img src="demo/screenshot.png" width="700" alt="The profile card in its first view and expanded, with the photo and all student details blurred">
-</p>
+## Setup Guide
 
-<p align="center"><sub>First view, and after clicking More. The photo and all student details are blurred.</sub></p>
+### Step 1: Install the extension
 
-## Install in Chrome, Edge, or Brave
-
+#### Chrome, Edge, or Brave
 1. Download [**profile-hover-42-chrome-share.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-chrome-share.zip) and unzip it into a folder you will keep.
-2. Open `chrome://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and select that folder.
-4. Click the extension icon in your browser toolbar:
-   - Click the **42 Intra API** link to create a free 42 API app at `https://profile.intra.42.fr/oauth/applications/new` (any Redirect URI like `http://localhost` works).
-   - Paste your **Client ID (UID)** (`u-...`) and **Client Secret** (`s-...`) — typed fields stay saved even if you click off the popup to copy the second key.
-   - Click **Connect to 42 API**.
-5. Refresh Discord in your browser and hover any 42 login (such as `Name [login]` or `login`).
+2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode** in the top-right corner.
+3. Click **Load unpacked** and select the unzipped folder.
+4. Pin **1337 Discord Profile Hover** to your toolbar for quick access.
 
-> **Secret rotation:** 42 rotates app secrets periodically. When that happens, open the extension popup, click **Update API key**, and paste the new secret.
+#### Firefox (140+)
+- **Temporary install (`.zip`):**
+  1. Download [**profile-hover-42-firefox.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.zip).
+  2. Open `about:debugging#/runtime/this-firefox`.
+  3. Click **Load Temporary Add-on…** and select the downloaded `.zip` *(note: Firefox removes temporary add-ons when you restart the browser)*.
+- **Permanent install (signed `.xpi`, when available on a release):**
+  1. Download [**profile-hover-42-firefox.xpi**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.xpi).
+  2. Open `about:addons`, click the gear icon -> **Install Add-on From File…**, and select the `.xpi` (or drag and drop it onto Firefox).
+
+### Step 2: Connect your 42 Intra API app (one-time)
+
+1. Click the extension icon in your browser toolbar *(on Firefox, click **Allow access** first if prompted for Discord / 42 API permissions)*.
+2. Click the **42 Intra API** link in the popup (or open `https://profile.intra.42.fr/oauth/applications/new`).
+3. Give the app any name (for example, `Discord Profile Hover`), set **Redirect URI** to `http://localhost`, and submit.
+4. Copy the generated **UID** (`u-...`) and **Secret** (`s-...`) into the extension popup. Draft inputs stay saved if you click away to copy the second key, and you can use **Show / Hide** to verify the secret.
+5. Click **Connect to 42 API**.
+
+### Step 3: Use it on Discord
+
+1. Open or refresh `https://discord.com` in your browser.
+2. Hover or click any 42 login in chat messages, reply mentions, `@mentions`, or the member list (e.g., `Name [login]`, `login`, or `@login`).
+3. Click **More** on a card to view evaluation points, wallet, validated projects, pool, recent projects, skills, and email — or click the extension icon anytime to search a login directly from the popup.
+
+> **Secret rotation:** 42 rotates application secrets periodically. When that happens, open the popup, click **Update API key**, and paste the new secret.
 >
-> **Updating the extension:** Download the latest zip, replace the files in your folder, and click **Reload** in `chrome://extensions`.
-
-## Install in Firefox
-
-1. Download [**profile-hover-42-firefox.zip**](https://github.com/K0UM0RI/profile-hover-42/releases/latest/download/profile-hover-42-firefox.zip).
-2. Open `about:debugging#/runtime/this-firefox`.
-3. Click **Load Temporary Add-on** and choose the downloaded zip.
-4. Click the extension icon, allow permissions if prompted, and enter your 42 API **Client ID** and **Client Secret**.
-5. Refresh Discord.
+> **Updating the extension (Chrome/Edge/Brave):** Download the latest zip, replace the files in your unpacked folder, and click **Reload** in `chrome://extensions`.
 
 ## Features
 
-- Profile card with photo, level, coalition, campus, seat, and projects in progress.
-- **More** shows evaluation points, wallet, recent projects, skills, and email.
-- Copy login, refresh card, or open the student's profile on intra.
-- Search any 42 login directly from the popup.
-- Optional **Show card on hover** toggle, configurable **Hover delay** (`0–500ms`), and **Only show cards on the 1337 Discord server** toggle.
-- Persistent session cache across service worker restarts (plus a **Clear cache** button in the popup) to save 42 API quota.
-- Built-in 42 API rate pacing (~2 req/s), 10s timeouts, automatic retries on `429`/`5xx`, and avatar download deduplication.
-- Show/hide toggle for the Client Secret field during setup.
-- Credentials are stored locally in your browser (`chrome.storage.local`) and sent only to `https://api.intra.42.fr`. See [PRIVACY.md](PRIVACY.md).
+- **Live Discord support:** Detects 42 logins across chat authors, reply mentions, inline `@mentions`, and the right-hand member list on `discord.com`.
+- **Compact & expanded cards:** Shows photo, display name, login with one-click copy, coalition badge, campus, active seat, level & progress bar, active projects, evaluation points, wallet, validated projects, pool, recent projects, skills, and email.
+- **Popup search & settings:** Search any 42 login from the toolbar popup, monitor your hourly 42 API quota (`1200 req/hr`), toggle **Show card on hover**, pick a **Hover delay** (`0ms` / `120ms` / `300ms` / `500ms`), restrict cards to the **1337 Discord server**, or **Clear cache**.
+- **Built for reliability:** Persistent session cache across MV3 service worker restarts, 42 API rate pacing (~2 req/s), 10s fetch timeouts, automatic retries on `429`/`5xx`, and deduplicated avatar downloads.
+- **Privacy-first:** Your 42 credentials stay in local browser storage (`chrome.storage.local`) and are only sent to `https://api.intra.42.fr`. See [PRIVACY.md](PRIVACY.md).
 
-## Build from source
+## Build, Test, and Sign from Source
 
-Requires Node.js v18+ (zero npm dependencies):
+Requires Node.js 18+ (zero npm dependencies):
 
 ```bash
+# Run end-to-end tests (stubbed Chrome + fake 42 API, zero network)
+npm test
+
+# Build unpacked folders and .zip packages into dist/
 npm run build
+
+# Build unpacked folders only
+npm run build:unpacked
 ```
 
-This creates unpacked builds (`dist/chrome`, `dist/chrome-share`, `dist/firefox`) and `.zip` packages (`dist/profile-hover-42.zip`, `dist/profile-hover-42-chrome-share.zip`, `dist/profile-hover-42-firefox.zip`). Run `npm run build:unpacked` (or pass `--no-zip` to `node scripts/build.mjs`) to skip zipping.
+### Automated Firefox signing (Mozilla AMO unlisted)
 
-## Tests
+To produce a signed `dist/profile-hover-42-firefox.xpi` locally or automatically via [.github/workflows/release.yml](.github/workflows/release.yml):
+
+1. Generate API credentials at https://addons.mozilla.org/developers/addon/api/key/.
+2. Add `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` in your repo's **Settings -> Secrets and variables -> Actions**. Every `v*` tag release will then automatically sign and attach `profile-hover-42-firefox.xpi`.
+3. To sign locally:
 
 ```bash
-npm test
+AMO_JWT_ISSUER="user:..." AMO_JWT_SECRET="..." npm run sign:firefox
 ```
 
 ## License
